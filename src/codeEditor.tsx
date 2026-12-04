@@ -14,6 +14,8 @@ export function languageFromPath(path: string | null): string {
   const map: Record<string, string> = {
     ts: "typescript",
     tsx: "typescript",
+    mts: "typescript",
+    cts: "typescript",
     js: "javascript",
     jsx: "javascript",
     mjs: "javascript",
@@ -58,6 +60,19 @@ type CodeEditorProps = {
 
 export function CodeEditor({ path, value, onChange, onValidate, projectId, hasDirtyBuffers, onOpenLocation, onFilesApplied }: CodeEditorProps) {
   const lang = languageFromPath(path);
+  const [editorState, setEditorState] = useState<"loading" | "ready" | "fallback">("loading");
+  useEffect(() => {
+    let active = true;
+    const timeout = setTimeout(() => {
+      if (active) setEditorState(current => current === "loading" ? "fallback" : current);
+    }, 10000);
+    void import("./monacoSetup").then(() => {
+      if (active) setEditorState(current => current === "loading" ? "ready" : current);
+    }).catch(() => {
+      if (active) setEditorState("fallback");
+    }).finally(() => clearTimeout(timeout));
+    return () => { active = false; clearTimeout(timeout); };
+  }, []);
   const [binding, setBinding] = useState<{ editor: Monaco.editor.IStandaloneCodeEditor; monaco: typeof Monaco } | null>(null);
   const [enabled, setEnabled] = useState(false);
   const [lspStatus, setLspStatus] = useState("Serveur désactivé. Les diagnostics Monaco locaux restent disponibles.");
@@ -169,7 +184,7 @@ export function CodeEditor({ path, value, onChange, onValidate, projectId, hasDi
   };
   return (
     <div className="monaco-container" style={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
-      {projectId && path ? <details className="editor-semantic-tools">
+      {editorState === "ready" && projectId && path ? <details className="editor-semantic-tools">
         <summary>Analyse sémantique LSP</summary>
         <label><input type="checkbox" checked={enabled} disabled={busy} onChange={event => { setEnabled(event.target.checked); if (!event.target.checked) setLspStatus("Serveur désactivé pour cette vue. Les sessions inactives expirent après 15 minutes."); }} /> Activer le serveur pour ce projet</label>
         <p className="hint" role="status">{lspStatus}</p>
@@ -181,7 +196,12 @@ export function CodeEditor({ path, value, onChange, onValidate, projectId, hasDi
         {plan ? <div>{plan.files?.map(file => <details key={file.path}><summary>{file.path} · {file.edit_count} modification(s)</summary><h4>Avant</h4><pre className="build-pre">{file.before}</pre><h4>Après</h4><pre className="build-pre">{file.after}</pre></details>)}<Button size="sm" disabled={busy || hasDirtyBuffers || !plan.plan_id} onClick={() => void applyRename()}>Appliquer ce plan</Button></div> : null}
       </details> : null}
       <div style={{ flex: 1, minHeight: 0 }}>
-      <Editor
+      {editorState === "fallback" ? (
+        <div className="editor-text-fallback">
+          <p role="status">Éditeur avancé indisponible. Vous pouvez modifier et enregistrer le fichier en mode texte.</p>
+          <textarea aria-label="Contenu du fichier" value={value} onChange={event => onChange(event.target.value)} spellCheck={false} />
+        </div>
+      ) : editorState === "loading" ? <AsyncState kind="loading" title="Chargement de l'éditeur." /> : <Editor
         loading={<AsyncState kind="loading" title="Chargement de l’éditeur…" />}
         height="100%"
         theme="vs-dark"
@@ -209,7 +229,7 @@ export function CodeEditor({ path, value, onChange, onValidate, projectId, hasDi
           automaticLayout: true,
           tabSize: 2,
         }}
-      />
+      />}
       </div>
     </div>
   );

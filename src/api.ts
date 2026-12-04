@@ -855,6 +855,7 @@ export type TaskVerification = {
   text?: string;
   detail?: string;
   tool?: string;
+  source?: string;
   exit_code?: number | null;
 };
 

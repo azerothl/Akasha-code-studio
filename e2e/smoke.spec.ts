@@ -979,12 +979,13 @@ test("opens index.html and shows preview title", async ({ page }) => {
 });
 
 test("saves editor changes with PUT /raw", async ({ page }) => {
+  await page.route(/https:\/\//, route => route.abort());
   await page.goto("/");
   await selectDemoProject(page);
   await page.getByRole("button", { name: "index.html", exact: true }).click();
   await page.locator(".monaco-editor").click();
   await page.keyboard.press("End");
-  await page.keyboard.type("<!-- e2e-save -->");
+  await page.keyboard.insertText("<!-- e2e-save -->");
 
   const put = page.waitForRequest(
     (r) => r.url().includes(`/api/studio/projects/${demoId}/raw`) && r.method() === "PUT",
@@ -993,6 +994,19 @@ test("saves editor changes with PUT /raw", async ({ page }) => {
   const req = await put;
   const body = req.postDataJSON() as { content?: string };
   expect(body.content ?? "").toContain("<!-- e2e-save -->");
+});
+
+test("keeps the file editable when enhanced editor assets fail", async ({ page }) => {
+  await page.route(url => url.pathname.endsWith("/src/monacoSetup.ts"), route => route.abort());
+  await page.goto("/");
+  await selectDemoProject(page);
+  await page.getByRole("button", { name: "index.html", exact: true }).click();
+  const plainEditor = page.getByRole("textbox", { name: "Contenu du fichier" });
+  await expect(plainEditor).toBeVisible();
+  await plainEditor.fill("<h1>Éditeur de secours</h1>");
+  const saved = page.waitForRequest(request => request.method() === "PUT" && request.url().includes(`/api/studio/projects/${demoId}/raw`));
+  await page.getByTestId("studio-save-file").click();
+  expect((await saved).postDataJSON()).toMatchObject({ content: "<h1>Éditeur de secours</h1>" });
 });
 
 test("sends chat message to daemon (mocked)", async ({ page }) => {
@@ -1392,9 +1406,11 @@ test("goal configuration sends mechanical criteria and bounded budgets", async (
   let sent: Record<string, unknown> | null = null;
   await page.route("**/api/message", route => { sent = route.request().postDataJSON(); return route.fulfill({ json: { task_id: demoId } }); });
   await page.goto("/"); await selectDemoProject(page);
-  await page.getByRole("textbox", { name: "Message à l’agent" }).fill("/goal Faire passer les tests");
-  await page.getByLabel("Type de vérification de l’objectif").selectOption("command_ok");
-  await page.getByLabel("Commande de vérification de l’objectif").fill('["npm","test"]');
+  await page.getByRole("navigation", { name: "Navigation principale" }).getByRole("button", { name: "Discussion", exact: true }).click();
+  await page.getByRole("textbox", { name: "Message à l’agent" }).fill("Faire passer les tests");
+  await page.getByRole("button", { name: "Modifier et tester" }).click();
+  await expect(page.getByLabel(/Type de vérification/)).toHaveValue("command_ok");
+  await page.getByLabel(/Commande de vérification/).fill('["npm","test"]');
   await page.getByRole("button", { name: "Envoyer", exact: true }).click();
   await expect.poll(() => sent).toMatchObject({ studio_action: "goal", studio_goal: { objective: "Faire passer les tests", max_cycles: 4, max_seconds: 600, max_tokens: 50000, criteria: { criteria: [{ kind: "command_ok", argv: ["npm", "test"] }] } } });
 });

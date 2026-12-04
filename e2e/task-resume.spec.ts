@@ -178,6 +178,63 @@ test("verified planning does not claim that the app has been delivered", async (
   await expect(page.locator(".bubble.assistant")).not.toContainText("Application terminée");
 });
 
+test("completed code changes without acceptance or a diff remain reviewable", async ({ page }) => {
+  await page.route(`**/api/studio/projects/${demoId}`, route => route.fulfill({ json: {
+    id: demoId, name: "Démo E2E", evolutions: [], git_branch: "main", git_worktree_clean: false,
+    git_worktree_lines: [{ status: " M", path: "discount.mjs" }],
+  } }));
+  await page.route(`**/api/tasks/${runTaskId}/studio-diff`, route => route.fulfill({ json: { task_id: runTaskId, files: [] } }));
+  await page.route(`**/api/tasks/${runTaskId}`, route => route.fulfill({ json: {
+    task_id: runTaskId, status: "completed", progress: [{ progress_pct: 100, message: "Fichier corrigé" }],
+    outcome: { schema_version: 1, result: "succeeded", termination_reason: "success", acceptance_verified: false, verification: [
+      { kind: "acceptance", status: "passed", text: "Tests réussis" },
+      { kind: "project_build", status: "failed", source: "main_tool_loop" },
+    ] },
+  } }));
+  await page.goto("/");
+  await page.locator(".chat-form textarea").fill("Corrige le calcul");
+  await page.getByRole("button", { name: "Envoyer", exact: true }).click();
+  const result = page.locator(".bubble.assistant");
+  await expect(result.getByText("Vérification requise")).toBeVisible();
+  await result.getByRole("button", { name: /Revue de la tâche/ }).click();
+  const review = result.getByRole("region", { name: "Revue des changements" });
+  await expect(review.getByText("Aucun diff de tâche disponible.")).toBeVisible();
+  await expect(review.getByText(/Aucune exécution réussie du build configuré/)).toBeVisible();
+  await expect(review.getByText("discount.mjs")).toBeVisible();
+});
+
+test("unconfirmed build keeps the benchmark change visible when the daemon diff only contains metadata", async ({ page }) => {
+  const inventedDiagnosis = "Le build a été exécuté et le calcul est incorrect.";
+  await page.route(`**/api/studio/projects/${demoId}`, route => route.fulfill({ json: {
+    id: demoId, name: "Démo E2E", evolutions: [], git_branch: "main", git_worktree_clean: false,
+    git_worktree_lines: [{ status: " M", path: ".akasha-studio-tickets.json" }, { status: " M", path: "discount.mjs" }],
+  } }));
+  await page.route(`**/api/tasks/${runTaskId}/studio-diff`, route => route.fulfill({ json: {
+    task_id: runTaskId, files: [{ path: ".akasha-studio-tickets.json", status: "modified", diff: "@@ -1 +1 @@\n-in_progress\n+blocked" }],
+  } }));
+  await page.route(`**/api/tasks/${runTaskId}`, route => route.fulfill({ json: {
+    task_id: runTaskId, status: "failed", failure_detail: inventedDiagnosis,
+    progress: [{ progress_pct: 100, message: inventedDiagnosis }],
+    outcome: { schema_version: 1, result: "partial", termination_reason: "verification_failed", reason: inventedDiagnosis, verification: [
+      { kind: "acceptance", status: "passed", text: "npm test" },
+      { kind: "project_build", status: "failed", source: "main_tool_loop" },
+    ] },
+  } }));
+  await page.goto("/");
+  await page.locator(".chat-form textarea").fill("Corrige le calcul");
+  await page.getByRole("button", { name: "Envoyer", exact: true }).click();
+  const result = page.locator(".bubble.assistant");
+  await expect(result.getByText("Build non confirmé")).toBeVisible();
+  await expect(result).toContainText("Au moins un critère d’acceptation a réussi.");
+  await expect(result).not.toContainText(inventedDiagnosis);
+  await result.getByRole("button", { name: /Revue de la tâche/ }).click();
+  const review = result.getByRole("region", { name: "Revue des changements" });
+  await expect(review.getByText(/Build post-tâche.*exécution non confirmée/)).toBeVisible();
+  await expect(review.getByRole("heading", { name: "Modifications locales Git hors diff de la tâche" })).toBeVisible();
+  await expect(review.getByRole("button", { name: "discount.mjs" })).toBeVisible();
+  await expect(review.locator(".task-review-local")).not.toContainText(".akasha-studio-tickets.json");
+});
+
 test("temporary polling failures reconnect without resubmitting or changing task status", async ({ page }) => {
   let reads = 0;
   let submissions = 0;

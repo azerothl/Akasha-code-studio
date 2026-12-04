@@ -1,6 +1,6 @@
 {
   "name": "akasha-code-studio",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "private": false,
   "description": "Akasha Code Studio — operator cockpit for project-scoped agents",
   "license": "MIT",
@@ -52,6 +52,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.14.0",
+    "monaco-editor": "0.57.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-markdown": "^10.1.0",

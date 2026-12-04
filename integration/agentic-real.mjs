@@ -322,6 +322,10 @@ async function task(key, sequence, agent = "studio_scaffold", extra = {}) {
     studio_project_id: project.id,
     studio_assigned_agent: agent,
     studio_delegate_single_level: true,
+    remote_consents: [{
+      recipient: `model:openai:${fixture}/v1`,
+      data_classes: ["message", "history", "memory", "documents", "tool_results"],
+    }],
     ...(agent === "studio_planner" ? { studio_code_mode: "plan" } : {}),
     message: `CASE:${key} Exécute uniquement la recette de validation demandée puis termine.`,
     ...extra,
@@ -476,6 +480,46 @@ try {
     return { id, observed: row.last_turn_model_used, requested: "fixture-selected" };
   });
   const goalContract = (path, max_cycles = 3) => ({ objective: `Create ${path}`, criteria: { criteria: [{ id: "file", kind: "file_exists", text: "Requested artifact exists", path }] }, max_cycles, max_seconds: 120, max_tokens: 500000 });
+  await check("goal schedules the configured build and captures the edited mjs module", async () => {
+    const previous = project;
+    try {
+      project = await api("/api/studio/projects", "POST", { name: "Goal build receipt", tech_stack: "fichier texte" }, 201);
+      const buildRoot = join(data, "studio-projects", project.id);
+      const sourceFile = "discount.mjs";
+      const original = "export const discount = 0;\n";
+      const corrected = "export const discount = 1;\n";
+      await writeFile(join(buildRoot, sourceFile), original);
+      await writeFile(join(buildRoot, "package.json"), JSON.stringify({
+        name: "goal-build-receipt",
+        private: true,
+        scripts: { build: "node --check discount.mjs", test: "node --test discount.test.mjs" },
+      }));
+      await writeFile(join(buildRoot, "discount.test.mjs"), 'import assert from "node:assert/strict";\nimport { discount } from "./discount.mjs";\nassert.equal(discount, 1);\n');
+      const id = await task("goal-build-receipt", [
+        tool("read_file", { path: "workspace:/discount.mjs" }),
+        tool("write_file", { path: "workspace:/discount.mjs", content: corrected, expected_version: createHash("sha256").update(original).digest("hex") }),
+      ], "studio_fullstack", {
+        message: "CASE:goal-build-receipt Corrige uniquement discount.mjs pour exporter la valeur 1.",
+        studio_action: "goal",
+        studio_goal: { ...goalContract(sourceFile, 1), criteria: { criteria: [
+          { id: "test", kind: "command_ok", text: "Le test de remise réussit", argv: ["npm", "test"] },
+        ] } },
+      });
+      const row = await finished(id);
+      const goal = await api(`/api/tasks/${id}/goal`);
+      assert.equal(row.status, "completed", JSON.stringify(row.outcome));
+      assert.equal(goal.state, "completed");
+      assert.equal(goal.cycles, 1);
+      assert(row.outcome.verification.some(check => check.kind === "acceptance" && check.status === "passed"));
+      assert(row.outcome.verification.some(check => check.kind === "project_build" && check.status === "passed" && check.source === "main_tool_loop"));
+      assert.equal(requests.filter(request => request.case === "goal-build-receipt" && request.native).length, 2);
+      const diff = await api(`/api/tasks/${id}/studio-diff`);
+      assert(diff.files.some(file => file.path === sourceFile && file.diff.includes("+export const discount = 1;")));
+      return { id, goal, verification: row.outcome.verification, changed: diff.files.map(file => file.path) };
+    } finally {
+      project = previous;
+    }
+  });
   await check("goal performs another cycle only after failed mechanical evidence", async () => {
     const id = await task("goal-cycles", [{ text: "Les critères restent à vérifier." }, tool("write_file", fileArgs("GOAL-PASSED.md", "goal-ok")), { text: "Fichier produit." }], "studio_scaffold", { studio_action: "goal", studio_goal: goalContract("GOAL-PASSED.md") });
     const row = await finished(id); const goal = await api(`/api/tasks/${id}/goal`);

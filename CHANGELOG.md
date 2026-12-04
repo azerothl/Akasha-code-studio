@@ -1,5 +1,14 @@
 # Akasha Code Studio — journal des changements
 
+## 0.10.1 — 4 décembre 2026
+
+- La revue de tâche distingue un build non confirmé d’un échec observé et affiche les vérifications enregistrées par le daemon.
+- Les fichiers modifiés visibles dans Git restent accessibles depuis la revue lorsque le diff de la tâche est absent ou incomplet.
+- L’éditeur Monaco et ses workers sont servis localement. Un éditeur texte reste disponible si leur chargement échoue.
+- Le compositeur regroupe les réglages de la tâche et indique le projet et le modèle actifs.
+
+La planification du build avant la clôture d’un objectif et la capture des fichiers `.mjs`, `.cjs`, `.mts` et `.cts` dans le diff de tâche nécessitent le correctif correspondant du daemon Akasha.
+
 ## 0.10.0 — 23 octobre 2026
 
 - **Conversation et Kanban** : lier les demandes à des tickets, créer un backlog initial et afficher les phases, dépendances, blocages et reprises.
