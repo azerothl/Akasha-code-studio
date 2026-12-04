@@ -1,6 +1,6 @@
 import type { TaskOutcome } from "./api";
 import { redactSecrets } from "./sendContext";
-import { looksLikeContextWindowFailure } from "./studioUiModel";
+import { looksLikeContextWindowFailure, unconfirmedProjectBuildMessage } from "./studioUiModel";
 
 const REASONS: Record<string, string> = {
   success: "Exécution terminée",
@@ -24,6 +24,13 @@ const REASONS: Record<string, string> = {
 };
 
 export function outcomeLabel(outcome: TaskOutcome): string {
+  if (outcome.termination_reason === "verification_failed" && unconfirmedProjectBuildMessage(outcome)) {
+    return "Build non confirmé";
+  }
+  if (outcome.result === "succeeded") {
+    if (outcome.planning_verified && !outcome.acceptance_verified) return "Planification vérifiée";
+    return outcome.acceptance_verified ? "Critères d'acceptation vérifiés" : "Vérification requise";
+  }
   const reason = REASONS[outcome.termination_reason] ?? `Fin : ${outcome.termination_reason}`;
   return outcome.result === "partial" ? `Résultat partiel · ${reason}` : reason;
 }
@@ -47,21 +54,22 @@ export function taskFeedbackTitle(status: string, raw?: TaskOutcome | null): str
   if (status === "failed" && looksLikeContextWindowFailure(outcome?.reason)) {
     return "Contexte trop volumineux pour le modèle";
   }
-  return outcome ? outcomeLabel(outcome) : status === "completed" ? "Exécution terminée · résultat non vérifié" : null;
+  return outcome ? outcomeLabel(outcome) : status === "completed" ? "Vérification requise" : null;
 }
 
 export function TaskOutcomeSummary({ outcome: raw, status }: { outcome?: TaskOutcome | null; status?: string }) {
   const outcome = supportedOutcome(raw);
-  if (!outcome) return <p className="hint">{status === "completed" ? "Exécution terminée · " : ""}Résultat structuré indisponible pour cette tâche ; réussite de la demande non confirmée.</p>;
-  return <div className="task-outcome">
+  if (!outcome) return <p className="hint">{status === "completed" ? "Vérification requise. " : ""}Résultat structuré indisponible pour cette tâche.</p>;
+  return <div className={`task-outcome task-outcome--${taskFeedbackKind(status ?? "", outcome)}`}>
     <p><strong>{outcomeLabel(outcome)}</strong></p>
     <p className="hint">{outcome.acceptance_verified === true
       ? "Critères configurés vérifiés par le daemon."
       : outcome.verification.length === 0 && status !== "completed" ? "Aucune vérification du résultat n’a pu être exécutée."
-      : "Les critères d’acceptation ne sont pas tous vérifiés automatiquement."}
+      : outcome.planning_verified ? "Le plan a été contrôlé. La validation du code reste à faire."
+      : "Passez en revue les changements et exécutez les tests du projet."}
       {typeof outcome.successful_tool_calls === "number" ? ` Outils : ${outcome.successful_tool_calls} opération(s) réussie(s), ${outcome.failed_tool_calls ?? 0} en échec.` : ""}
     </p>
     {outcome.result === "partial" ? <p className="hint">Des étapes ont réussi. Consultez les fichiers et le diff avant de relancer la demande.</p> : null}
-    {outcome.reason ? <details><summary>Motif de terminaison</summary><pre className="build-pre">{redactSecrets(outcome.reason)}</pre></details> : null}
+    {outcome.reason && !unconfirmedProjectBuildMessage(outcome, outcome.reason) ? <details><summary>Motif de terminaison</summary><pre className="build-pre">{redactSecrets(outcome.reason)}</pre></details> : null}
   </div>;
 }

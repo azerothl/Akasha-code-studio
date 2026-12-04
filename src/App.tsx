@@ -3,7 +3,7 @@ import { StudioComposer, defaultExecution } from "./studioComposer";
 import { parseStudioAction } from "./studioActions";
 import { TaskRecoveryPanel } from "./taskRecovery";
 import type { CenterTab } from "./studioNavigation";
-import { formatTaskStatusFr, looksLikeStructuredRefusal, looksLikeContextWindowFailure, looksLikeModelTransportFailure, isLocalContextWindowPreflightFailure, isMarkdownPath, extractTicketDraftsFromPlan, buildInitialProjectRequest } from "./studioUiModel";
+import { formatTaskStatusFr, looksLikeStructuredRefusal, looksLikeContextWindowFailure, looksLikeModelTransportFailure, isLocalContextWindowPreflightFailure, isMarkdownPath, extractTicketDraftsFromPlan, buildInitialProjectRequest, unconfirmedProjectBuildMessage } from "./studioUiModel";
 import { useStudioProjects } from "./hooks/useStudioProjects";
 import { AsyncState } from "./asyncState";
 import { useStudioGit } from "./hooks/useStudioGit";
@@ -183,7 +183,7 @@ export default function App() {
     sourceText: string;
   } | null>(null);
   const [forkInitialInstruction, setForkInitialInstruction] = useState("");
-  const [agent, setAgent] = useState<string>("studio_scaffold");
+  const [agent, setAgent] = useState("");
   const [activeTocSection, setActiveTocSection] = useState<string>("agents-overview");
   const selectedIdRef = useRef<string | null>(null);
 
@@ -1479,9 +1479,11 @@ Procédure:
       if (parsed.action === "goal") {
         if (executionOptions.criterionKind === "file_exists") goalCriterion = { id: "goal-file", text: `Présence de ${executionOptions.criterionPath}`, kind: "file_exists", path: executionOptions.criterionPath };
         else {
-          const argv: unknown = JSON.parse(executionOptions.verifyArgv);
-          if (!Array.isArray(argv) || !argv.length || !argv.every(value => typeof value === "string" && value.length > 0)) throw new Error("La commande doit être un tableau JSON non vide de chaînes de caractères.");
-          goalCriterion = { id: "goal-command", text: `Commande réussie : ${argv.join(" ")}`, kind: "command_ok", argv };
+          const commandHint = 'Saisissez les arguments de la commande en JSON, par exemple ["npm","test"].';
+          let argv: unknown;
+          try { argv = JSON.parse(executionOptions.verifyArgv); } catch { throw new Error(commandHint); }
+          if (!Array.isArray(argv) || !argv.length || !argv.every(value => typeof value === "string" && value.trim().length > 0)) throw new Error(commandHint);
+          goalCriterion = { id: "goal-command", text: `Commande de vérification : ${argv.join(" ")}`, kind: "command_ok", argv };
         }
       }
       const expanded = includeFileRefs ? await api.expandAtFileRefs(selectedId, parsed.prompt) : parsed.prompt;
@@ -1533,7 +1535,7 @@ Procédure:
         return;
       }
       setChat((c) => [...c, { role: "user", text, task_id, studio_ticket_id: studio_ticket_id ?? undefined, task_status: "queued",
-        acceptance_criteria: includeCriteriaOnSend ? redactSecrets(acceptanceCriteriaDraft) : undefined,
+        acceptance_criteria: redactSecrets([goalCriterion?.text, includeCriteriaOnSend ? acceptanceCriteriaDraft.trim() : null].filter(Boolean).join("\n")) || undefined,
         git_branch: activeBranch || gitHeadBranch || undefined }]);
       setPolicyHintOneShot("");
       const ac = new AbortController();
@@ -3542,7 +3544,7 @@ Ne modifie aucun autre fichier pour cette tâche sauf lecture pour contexte.`;
             <summary><span role="status" aria-atomic="true">{taskFeedbackTitle(taskTrace.status, taskTrace.outcome) ?? formatTaskStatusFr(taskTrace.status)}</span><span className="hint">Suivi et récupération</span></summary>
             {taskTrace.trackingNotice ? <p className="hint" role="status">{taskTrace.trackingNotice}</p> : null}
             <AsyncState kind={!taskTrace.done ? "loading" : taskFeedbackKind(taskTrace.status, taskTrace.outcome)}
-            title={taskFeedbackTitle(taskTrace.status, taskTrace.outcome) ?? formatTaskStatusFr(taskTrace.status)} description={taskTrace.line}
+            title={taskFeedbackTitle(taskTrace.status, taskTrace.outcome) ?? formatTaskStatusFr(taskTrace.status)} description={taskTrace.status === "failed" ? unconfirmedProjectBuildMessage(taskTrace.outcome) ?? taskTrace.line : taskTrace.line}
             action={{ label: "Détail de la tâche", onClick: () => void onOpenTaskDetailModal(taskTrace.id) }}
             secondaryAction={taskTrace.status === "failed" && isLocalContextWindowPreflightFailure(taskTraceFailureMessage)
               ? { label: "Choisir un modèle", onClick: () => applyUiSuggestedAction("focus_model_selector") }
@@ -3600,7 +3602,8 @@ Ne modifie aucun autre fichier pour cette tâche sauf lecture pour contexte.`;
               {chat.map((m, i) => (
                 <div key={i} className={`bubble ${m.role}`}>
                   <div className="bubble-inner">
-                    <MarkdownBlock text={m.text} className="md-content md-content--bubble" />
+                    {m.role === "assistant" && m.task_id ? <TaskOutcomeSummary outcome={m.task_outcome} status={m.task_status} /> : null}
+                    <MarkdownBlock text={m.role === "assistant" && m.task_status === "failed" ? unconfirmedProjectBuildMessage(m.task_outcome, m.text) ?? m.text : m.text} className="md-content md-content--bubble" />
                     {m.role === "user" && m.studio_ticket_id ? (
                       <Button
                         type="button"
@@ -3613,7 +3616,6 @@ Ne modifie aucun autre fichier pour cette tâche sauf lecture pour contexte.`;
                         Ticket Kanban · {m.studio_ticket_id.slice(0, 8)}
                       </Button>
                     ) : null}
-                    {m.role === "assistant" && m.task_id ? <TaskOutcomeSummary outcome={m.task_outcome} status={m.task_status} /> : null}
                     {m.role === "user" && m.task_id ? (
                       <Button
                         variant="ghost"
@@ -3638,8 +3640,10 @@ Ne modifie aucun autre fichier pour cette tâche sauf lecture pour contexte.`;
                         ℹ
                       </Button>
                     ) : null}
-                    {m.role === "assistant" && m.studio_diff?.files?.length ? (
+                    {m.role === "assistant" && (m.studio_diff?.files.length || (m.task_id && m.task_status && api.isTaskTerminal(m.task_status))) ? (
                       <TaskReviewPanel
+                        key={m.task_id ?? m.studio_diff?.task_id}
+                        taskId={m.task_id ?? m.studio_diff!.task_id}
                         diff={m.studio_diff}
                         projectId={selectedId}
                         gitBranch={chat.find(message => message.role === "user" && message.task_id === m.task_id)?.git_branch ?? null}
@@ -3648,10 +3652,11 @@ Ne modifie aucun autre fichier pour cette tâche sauf lecture pour contexte.`;
                         onApplied={() => void refreshFiles()}
                         onOpenEditor={(path) => {
                           setCenterTab("editor");
+                          setMainSplit("center");
                           if (path) void openFile(path);
                         }}
-                        onOpenPreview={() => setCenterTab("preview")}
-                        onOpenBranches={() => setCenterTab("branches")}
+                        onOpenPreview={() => { setCenterTab("preview"); setMainSplit("center"); }}
+                        onOpenBranches={() => { setCenterTab("branches"); setMainSplit("center"); }}
                       />
                     ) : null}
                   </div>
@@ -3907,7 +3912,7 @@ Ne modifie aucun autre fichier pour cette tâche sauf lecture pour contexte.`;
             </div>
           </div>
           <div className="chat-controls-row">
-            <label className="composer-agent"><span className="sr-only">Rôle agent</span><Bot size={15} aria-hidden="true" /><Select aria-label="Rôle agent" value={agent} onChange={event => setAgent(event.target.value)}>{AGENT_OPTIONS.map(option => <option key={option.value || "auto"} value={option.value}>{option.label}</option>)}</Select></label>
+            <label className="composer-agent"><Bot size={15} aria-hidden="true" /><span>Agent</span><Select aria-label="Rôle agent" value={agent} onChange={event => setAgent(event.target.value)}>{AGENT_OPTIONS.map(option => <option key={option.value || "auto"} value={option.value}>{option.label}</option>)}</Select></label>
 
             <Button
               variant="ghost"

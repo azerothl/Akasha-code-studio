@@ -18,6 +18,26 @@ describe("initial project request", () => {
   });
 });
 
+describe("Code Studio build evidence", () => {
+  it("uses the legacy missing-receipt diagnostic over speculative progress", () => {
+    const message = chatMessageForTerminalTask(
+      "failed",
+      "Le calcul est probablement incorrect.",
+      "Configured project verification has no fresh successful receipt in the main tool loop",
+    );
+    expect(message).toBe("Le daemon ne confirme aucun build réussi après la dernière modification.");
+  });
+
+  it("retains a build failure with an observed exit code", () => {
+    const reason = "npm run build a renvoyé le code 1.";
+    const message = chatMessageForTerminalTask("failed", reason, null, {
+      schema_version: 1,
+      verification: [{ kind: "project_build", status: "failed", source: "main_tool_loop", exit_code: 1 }],
+    });
+    expect(message).toBe(reason);
+  });
+});
+
 describe("Code Studio context-window recovery copy", () => {
   it("does not claim zero model calls when only a fallback failed local context preflight", () => {
     const detail='studio_routes_exhausted: qwen: tool_protocol_error: unadvertised function; fallback: context_window_preflight_rejected';

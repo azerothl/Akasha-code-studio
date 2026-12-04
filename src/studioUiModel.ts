@@ -1,3 +1,19 @@
+import type { TaskOutcome, TaskVerification } from "./api";
+
+export function isUnconfirmedProjectBuild(check: TaskVerification): boolean {
+  return check.kind === "project_build"
+    && (check.status === "not_confirmed" || (check.status === "failed" && check.source === "main_tool_loop" && check.exit_code == null));
+}
+
+export function unconfirmedProjectBuildMessage(outcome?: Partial<Pick<TaskOutcome, "schema_version" | "verification">> | null, diagnostic?: string | null): string | null {
+  const checks = outcome?.schema_version === 1 && Array.isArray(outcome.verification) ? outcome.verification : [];
+  if (!checks.some(check => check && isUnconfirmedProjectBuild(check))
+    && !diagnostic?.includes("Configured project verification has no fresh successful receipt in the main tool loop")) return null;
+  const passed = checks.some(check => check && check.kind === "acceptance" && check.status === "passed");
+  return (passed ? "Au moins un critère d’acceptation a réussi. " : "")
+    + "Le daemon ne confirme aucun build réussi après la dernière modification.";
+}
+
 export function formatTaskStatusFr(status: string): string {
   const m: Record<string, string> = {
     pending: "En attente",
@@ -83,7 +99,7 @@ export function chatMessageForTerminalTask(
   status: string,
   lastProgressMessage: string | undefined,
   failureDetail?: string | null,
-  outcome?: { planning_verified?: boolean } | null,
+  outcome?: Partial<Pick<TaskOutcome, "schema_version" | "verification" | "planning_verified">> | null,
 ): string {
   const last = lastProgressMessage?.trim();
   const detail = failureDetail?.trim();
@@ -92,11 +108,18 @@ export function chatMessageForTerminalTask(
       return "Planification vérifiée. Les tickets prêts seront confiés aux agents d’implémentation. L’application reste à créer et à valider ; ce message ne marque pas le projet terminé.";
     }
     if (last && !isStubProgressMessage(last)) {
+      const finalMarker = "[Code Studio — réponse finale]";
+      if (last.startsWith("[Parent user request]") && last.includes("[Delegated subtask]")) {
+        const finalIndex = last.lastIndexOf(finalMarker);
+        if (finalIndex >= 0) return last.slice(finalIndex + finalMarker.length).trim() || "Consultez la revue de la tâche.";
+      }
       return last;
     }
-    return "La tâche est terminée. Les nouveaux fichiers apparaissent dans l’arborescence (rafraîchissement automatique).";
+    return "Consultez la revue de la tâche pour examiner les changements et les résultats des contrôles.";
   }
   if (status === "failed") {
+    const buildMessage = unconfirmedProjectBuildMessage(outcome, detail) ?? unconfirmedProjectBuildMessage(null, last);
+    if (buildMessage) return buildMessage;
     const body =
       detail && (!last || isStubProgressMessage(last))
         ? detail

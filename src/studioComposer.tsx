@@ -78,6 +78,7 @@ export function StudioComposer({
     ? STUDIO_ACTIONS.filter((item) => item.name.startsWith(text.slice(1)))
     : [];
   const goal = /^\/goal(?:\s|$)/.test(text);
+  const canPrepareVerifiedEdit = Boolean(catalog?.goals && projectId && !busy && !/^\s*\//.test(text));
   const selectedModel = options.model
     ? (() => {
         try {
@@ -144,6 +145,7 @@ export function StudioComposer({
           ))}
         </div>
       ) : null}
+      <div className="composer-toolbar">
       <label className="composer-model">
         Modèle{" "}
         <Select
@@ -168,6 +170,14 @@ export function StudioComposer({
           ))}
         </Select>
       </label>
+      {canPrepareVerifiedEdit ? (
+        <Button type="button" size="sm" variant="secondary" onClick={() => {
+          onOptions(previous => ({ ...previous, criterionKind: "command_ok" }));
+          onText(text.trimStart() ? `/goal ${text.trimStart()}` : "/goal ");
+          requestAnimationFrame(() => document.getElementById("studio-goal-command")?.focus());
+        }}>Modifier et tester</Button>
+      ) : null}
+      </div>
       {error ? (
         <p className="hint" role="status">
           {error}{" "}
@@ -212,11 +222,10 @@ export function StudioComposer({
       ) : null}
       {goal ? (
         <fieldset className="composer-goal">
-          <legend>Critère vérifiable et limites de l’objectif</legend>
+          <legend>Vérification de la modification</legend>
           <p className="hint">
-            Le daemon poursuit jusqu’à la réussite du critère choisi ou une
-            limite. Une commande de vérification exécute du code du projet;
-            vérifiez ses arguments avant l’envoi.
+            Choisissez comment vérifier le résultat. Si le contrôle échoue, l'agent peut corriger le code et réessayer dans les limites définies.
+            Le daemon peut également exiger le build configuré pour le projet.
           </p>
           <label>
             Vérification
@@ -232,7 +241,7 @@ export function StudioComposer({
               }
             >
               <option value="file_exists">Présence d’un fichier</option>
-              <option value="command_ok">Commande réussie</option>
+              <option value="command_ok">Commande de test ou de build</option>
             </Select>
           </label>
           {options.criterionKind === "file_exists" ? (
@@ -252,9 +261,12 @@ export function StudioComposer({
             </label>
           ) : (
             <label>
-              Arguments de la commande (tableau JSON)
+              Commande exécutée dans le projet (arguments JSON)
               <Input
+                id="studio-goal-command"
                 aria-label="Commande de vérification de l’objectif"
+                placeholder='Ex. ["npm","test"]'
+                spellCheck={false}
                 value={options.verifyArgv}
                 onChange={(event) =>
                   onOptions((previous) => ({
@@ -263,8 +275,11 @@ export function StudioComposer({
                   }))
                 }
               />
+              <span className="hint">Exemples autorisés par le daemon : <code>["npm","test"]</code> ou <code>["cargo","test"]</code>.</span>
             </label>
           )}
+          <details className="goal-limits-details">
+          <summary>Limites d'exécution</summary>
           <div className="goal-limits">
             <label>
               Cycles maximum
@@ -312,6 +327,11 @@ export function StudioComposer({
               />
             </label>
           </div>
+          </details>
+          <Button type="button" size="sm" variant="ghost" onClick={() => {
+            onText(text.replace(/^\/goal\s*/, ""));
+            requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".chat-form textarea")?.focus());
+          }}>Retirer la vérification</Button>
           {!catalog?.goals ? (
             <p role="alert">
               Ce daemon ne prend pas en charge les objectifs persistants.
@@ -385,14 +405,16 @@ function StudioGoalStatus({ taskId }: { taskId: string }) {
   if (!goal) return null;
   return (
     <section className="goal-progress" aria-label="Objectif en cours">
-      <strong>Objectif : {goal.objective}</strong>
+      <strong>Objectif · {GOAL_STATES[goal.state] || "État inconnu"}</strong>
       <p>
-        {GOAL_STATES[goal.state] || "État inconnu"} · {goal.cycles}/
-        {goal.max_cycles} cycles · {Math.round(goal.elapsed_ms / 1000)}/
-        {goal.max_seconds} s · {goal.tokens_used}/{goal.max_tokens} tokens
-        (estimés si non fournis)
+        {goal.cycles}/{goal.max_cycles} cycles · {Math.round(goal.elapsed_ms / 1000)}/{goal.max_seconds} s
       </p>
-      {goal.detail ? <p className="hint">{goal.detail}</p> : null}
+      <details>
+        <summary>Consigne et diagnostic</summary>
+        <p>{goal.objective}</p>
+        {goal.detail ? <p className="hint">{goal.detail}</p> : null}
+        <p className="hint">{goal.tokens_used}/{goal.max_tokens} jetons</p>
+      </details>
       <div className="project-actions-row">
         {["active", "waiting_user_input"].includes(goal.state) ? (
           <Button
