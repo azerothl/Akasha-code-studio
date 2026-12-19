@@ -30,12 +30,14 @@ it("only adds checklist assertions for the matching requested behavior", () => {
   expect(projectTests("Notes locales")).toBe(startupTest);
   expect(projectTests("Tâches par Entrée, sans vides, coche, localStorage et filtres Toutes Actives Terminées")).toContain("toBeChecked");
 });
-import {readyForReview} from "./projectBootstrap";
+import {readyForReview, reviewDescription} from "./projectBootstrap";
 
 it("requires both command receipts for review", () => {
   const result = {schema_version: 1, termination_reason: "success", result:"succeeded", acceptance_verified: true,
     verification: ["production", "regression"].map(id => ({kind:"acceptance", id, status:"passed", exit_code:0}))};
   expect(readyForReview(result)).toBe(true);
+  expect(reviewDescription("brief", "id", result)).toContain("npm run build — code de sortie 0");
+  expect(reviewDescription("brief", "id", {...result, acceptance_verified:false})).toBe("brief");
   expect(readyForReview({...result, acceptance_verified:false})).toBe(false);
   expect(readyForReview({...result, verification:result.verification.slice(1)})).toBe(false);
 });
@@ -57,6 +59,7 @@ it("keeps list logic in the generated app and checks removal and unchecking", ()
   const brief = localFrontendBrief(request, "vite_react_ts", "free", false)!;
   expect(isChecklist(request)).toBe(true);
   expect(brief.message).toContain("onRemove");
+  expect(brief.message).toContain("crypto.randomUUID()");
   expect(brief.message).toContain("usePersistentState");
   expect(checklistView).not.toContain("localStorage");
   expect(checklistView).not.toContain(".filter(");

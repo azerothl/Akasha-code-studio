@@ -1,5 +1,5 @@
 import { checklistView } from "./checklistView";
-import { isChecklist } from "./projectBootstrap";
+import { isChecklist, reviewDescription } from "./projectBootstrap";
 import { readyForReview, baseStyles, persistentStateHook, projectTests, frontendAcceptance, frontendIssues, localFrontendBrief, planningInstructions } from "./projectBootstrap";
 import { StudioPreviewPane } from "./studioPreviewPane";
 import { StudioComposer, defaultExecution } from "./studioComposer";
@@ -852,7 +852,10 @@ export default function App() {
               if (ticket && readyForReview(result.outcome)) {
                 const state = await api.getStudioTicket(request.projectId, ticket.id);
                 if (active() && state.ticket.status === "in_progress" && state.ticket.related_task_id === current) {
-                  await api.patchStudioTicket(request.projectId, ticket.id, { status: "review" });
+                  await api.patchStudioTicket(request.projectId, ticket.id, {
+                    status: "review",
+                    description: reviewDescription(state.ticket.description, current, result.outcome),
+                  });
                 }
               }
               if (active()) setStatus("Contrôle statique terminé. Parcours à vérifier dans l’aperçu.");

@@ -10,17 +10,17 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
     "Vérifier le parcours demandé et le build de production. Signaler tout contrôle non exécuté.",
   ];
   if (/localStorage/i.test(summary)) {
-    criteria.push("Importer { usePersistentState } depuis './usePersistentState' (déjà fourni). Pour chaque état persistant remplacer useState par usePersistentState<Type>('clé', valeurInitiale). Aucun effet de lecture ou écriture dans App.tsx. Vérifier le remontage sous StrictMode.");
+    criteria.push("Importer { usePersistentState } depuis './usePersistentState' (fichier fourni src/usePersistentState.ts). Pour chaque état persistant remplacer useState par usePersistentState<Type>('clé', valeurInitiale). Aucun effet de lecture ou écriture dans App.tsx. Vérifier le remontage sous StrictMode.");
   }
   if (isChecklist(summary)) {
-    criteria.push("Utilise un formulaire avec onSubmit pour Entrée, des cases à cocher natives et des boutons de filtre dont les textes visibles sont exactement Toutes, Actives, Terminées. Garde le code TSX court et vérifie les balises fermantes.");
+    criteria.push("Vérifier dans src/ChecklistView.tsx le formulaire avec onSubmit pour Entrée, des cases à cocher natives et des boutons de filtre dont les textes visibles sont exactement Toutes, Actives, Terminées. Garde le code TSX court et vérifie les balises fermantes.");
   }
   return {
     message: isChecklist(summary) ? [
       summary,
       "Remplace uniquement src/App.tsx avec write_code. Exporte App par défaut et importe './App.css'.",
       "Vue contrôlée fournie, ne réécris pas son JSX. Import nommé { ChecklistView, type Item, type Filter } depuis './ChecklistView'.",
-      "Item = {id:string, text:string, completed:boolean}. Filter = 'Toutes' | 'Actives' | 'Terminées'.",
+      "Utilise crypto.randomUUID() natif du navigateur pour chaque nouvel id, sans bibliothèque externe. Item = {id:string, text:string, completed:boolean}. Filter = 'Toutes' | 'Actives' | 'Terminées'.",
       "Props obligatoires de ChecklistView : title (français), items (Item[] filtrés), filter (Filter), onFilter (nouveau Filter), onAdd (texte brut), onToggle et onRemove (id string).",
       "Implémente l'état, les mutations, le rejet des espaces et le filtrage dans App. Utilise usePersistentState<Item[]>('items', []) importé par nom depuis './usePersistentState'.",
       "Les tests Vitest sont fournis, ne les modifie pas. Les dépendances sont prêtes. Le daemon vérifie le build et les tests."
@@ -188,4 +188,14 @@ export function readyForReview(outcome?: import("./api").TaskOutcome | null) {
   return outcome?.acceptance_verified === true && outcome.result === "succeeded"
     && frontendAcceptance.criteria.every(({id}) => outcome.verification.some(check =>
       check.kind === "acceptance" && check.id === id && check.status === "passed" && check.exit_code === 0));
+}
+
+export function reviewDescription(description: string, taskId: string, outcome?: import("./api").TaskOutcome | null) {
+  if (!readyForReview(outcome)) return description;
+  return [
+    description,
+    "Vérifications du daemon pour la tâche " + taskId,
+    ...frontendAcceptance.criteria.map(c => (c.argv ?? []).join(" ") + " — code de sortie 0"),
+    "Consulter src/App.tsx et src/test/studio-startup.test.tsx. Vérifier les imports dans les fichiers réels et consigner le verdict avec l’outil de revue Kanban.",
+  ].join("\n");
 }
