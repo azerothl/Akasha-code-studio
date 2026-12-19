@@ -88,3 +88,20 @@ it("checks filter restoration after every filter change and documents the review
   expect(description).toContain("studio_review_ticket");
   expect(reviewDescription(request, "task", {...outcome, verification:receipts.slice(1)})).toBe(request);
 });
+
+it("checks budget calculations, filtered deletion and storage only for matching briefs", () => {
+  const request = "Crée une application de gestion de budget en français sans serveur. Formulaire Libellé, Montant en euros, Type (Revenu ou Dépense), Catégorie (Salaire, Courses, Loisirs), bouton Ajouter. Refuse les libellés vides et montants nuls ou négatifs. Liste des opérations avec bouton Supprimer pour chacune. Affiche Revenus, Dépenses et Solde globaux à deux décimales. Filtre la liste par catégorie (Toutes par défaut) sans modifier les totaux. Conserve les opérations et le filtre après rechargement via localStorage. Interface mobile.";
+  const brief = localFrontendBrief(request,"vite_react_ts","build",false)!;
+  expect(brief.message).toContain("LedgerView");
+  expect(projectTests(request)).toContain("170.95");
+  expect(projectTests(request.replace("Courses","Logement"))).toBe(startupTest);
+});
+
+import {versionedBrief} from "./projectBootstrap";
+it("attaches a fresh write version only for the initial scaffold", async () => {
+  expect(await versionedBrief("build","my app")).toBe("build");
+  const source = "Application en préparation";
+  const first = await versionedBrief("build", source);
+  expect(first).toMatch(/expected_version=[a-f0-9]{64}/);
+  expect(first.split("expected_version=")[1]).not.toEqual((await versionedBrief("build",source+" ")).split("expected_version=")[1]);
+});

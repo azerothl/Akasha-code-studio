@@ -12,6 +12,10 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
   if (/localStorage/i.test(summary)) {
     criteria.push("Importer { usePersistentState } depuis './usePersistentState' (fichier fourni src/usePersistentState.ts). Pour chaque état persistant remplacer useState par usePersistentState<Type>('clé', valeurInitiale). Aucun effet de lecture ou écriture dans App.tsx. Vérifier le remontage sous StrictMode.");
   }
+  if (isBudgetLedger(summary)) {
+    criteria.push("Vue contrôlée fournie src/EntryForm.tsx. Importe { LedgerView, type Entry, type Operation } depuis './EntryForm'. Entry = {label:string, cents:number, type:'Revenu'|'Dépense', category:string}. Operation = Entry & {id:string}. TOUT en centimes entiers, aucune conversion dans App. LedgerView gère la saisie et le formatage.");
+    criteria.push("Rends uniquement LedgerView avec ces props obligatoires : categories (['Salaire','Courses','Loisirs']), items (Operation[] filtrées par catégorie), filter (string, initial Toutes), onFilter (setter), onAdd (Entry brute à valider, rejette espaces et cents <= 0, ajoute id crypto.randomUUID()), onRemove (id string), income, expenses, balance (trois nombres en centimes calculés AVANT filtrage sur toutes les opérations par type). Utilise usePersistentState<Operation[]> et usePersistentState<string>. Aucun autre composant ni fichier.");
+  }
   if (isChecklist(summary)) {
     criteria.push("Restaurer le filtre actif après rechargement. Le test src/test/studio-startup.test.tsx vérifie les trois filtres après remontage, les tâches et la suppression.");
     criteria.push("Vérifier dans src/ChecklistView.tsx le formulaire avec onSubmit pour Entrée, des cases à cocher natives et des boutons de filtre dont les textes visibles sont exactement Toutes, Actives, Terminées. Garde le code TSX court et vérifie les balises fermantes.");
@@ -25,7 +29,11 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
       "Props obligatoires de ChecklistView : title (français), items (Item[] filtrés), filter (Filter), onFilter (nouveau Filter), onAdd (texte brut), onToggle et onRemove (id string).",
       "Implémente l'état, les mutations, le rejet des espaces et le filtrage dans App. Importe { usePersistentState } depuis './usePersistentState'. Déclare const [items, setItems] = usePersistentState<Item[]>('items', []) et const [filter, setFilter] = usePersistentState<Filter>('filter', 'Toutes'). Le filtre doit survivre au rechargement. Passe onFilter={setFilter}.",
       "Les tests Vitest sont fournis, ne les modifie pas. Les dépendances sont prêtes. Le daemon vérifie le build et les tests."
-    ].join("\n") : ["Le ticket existe déjà. Respecte TOUS les critères ci-dessous sans créer de ticket supplémentaire. Implémente directement cette application dans le projet Vite existant avec les outils de fichiers. Remplace le contenu provisoire de src/App.tsx. Importe './App.css' déjà fourni. Utilise du React standard sans styled-jsx.", ...criteria, "Déclare tous les hooks avant les calculs dérivés. Pour chaque filtre, vérifie les cas inclus et exclus. Le test Vitest est déjà fourni dans src/test/studio-startup.test.tsx. Conserve-le intact. Les dépendances sont déjà installées. Écris directement src/App.tsx avec write_code. Nul besoin de chercher package.json. Lance npm run build et npm test."].join("\n"),
+    ].join("\n") : [
+      "Ticket existant. Première action write_code sur src/App.tsx (simple placeholder à remplacer entièrement). Un seul fichier complet avec export default App. Importe React et tous les hooks utilisés en tête de fichier, puis './App.css' fourni. Pas de dépendance externe. Préfère un composant court et des calculs dérivés simples après les hooks.",
+      ...criteria,
+      "Dépendances installées. Garde src/test/studio-startup.test.tsx intact. Lance npm run build et npm test.",
+    ].join("\n"),
     ticket: {
       title: "Interface locale — " + summary.slice(0, 90),
       assigned_agent: "studio_frontend",
@@ -87,7 +95,65 @@ export function isChecklist(summary: string) {
   return checklist.every(pattern => pattern.test(summary));
 }
 
+export function isBudgetLedger(summary: string) {
+  const lower = summary.toLowerCase();
+  return !/sans filtre|sans suppression|par catégorie uniquement|multi-devises/.test(lower) && ["budget","libellé","montant","revenus","dépenses","solde","globaux","décimales",
+    "salaire","courses","loisirs","ajouter","supprimer","toutes","filtre","catégorie",
+    "localstorage","négatifs","vides","rechargement"].every(word => lower.includes(word));
+}
+
+const ledgerTests = String.raw`
+import { screen, fireEvent } from "@testing-library/react";
+
+test("budget : saisie, totaux globaux, filtre persistant et suppression", () => {
+  localStorage.clear();
+  const mount = () => render(<StrictMode><App /></StrictMode>);
+  let view = mount();
+  const change = (el: Element, value: string) => fireEvent.change(el, {target:{value}});
+  const select = (name: string, label: string) => {
+    const field = screen.getByRole("combobox", {name});
+    const option = Array.from(field.querySelectorAll("option")).find(o => o.text.trim() === label);
+    expect(option).toBeDefined();
+    change(field, option!.value);
+  };
+  const add = (name: string, value: string, type = "Revenu", category = "Salaire") => {
+    change(screen.getByRole("textbox"), name);
+    change(screen.getByRole("spinbutton"), value);
+    select("Type", type);
+    select("Catégorie", category);
+    fireEvent.click(screen.getByRole("button", {name:"Ajouter"}));
+  };
+  const buttons = () => screen.queryAllByRole("button", {name:/supprimer/i});
+  const totals = (expected: string[]) => {
+    const text = view.container.textContent!.replace(/\s/g,"").replace(/,/g,".");
+    ["Revenus","Dépenses","Solde"].forEach((label,i) =>
+      expect(text.replace(/:/g,"")).toContain(label + expected[i]));
+  };
+  add("  ","3"); add("Invalide","0"); add("Invalide","-5");
+  expect(buttons()).toHaveLength(0);
+  add("Prime","201.10"); add("Marché","30.15","Dépense","Courses");
+  expect(buttons()).toHaveLength(2);
+  select("Filtre","Courses");
+  view.unmount();
+  view = mount();
+  expect(screen.getByRole("combobox",{name:"Filtre"})).toHaveDisplayValue("Courses");
+  expect(view.container).toHaveTextContent("Marché");
+  expect(view.container).not.toHaveTextContent("Prime");
+  totals(["201.10","30.15","170.95"]);
+  expect(buttons()).toHaveLength(1);
+  fireEvent.click(buttons()[0]);
+  select("Filtre","Toutes");
+  view.unmount();
+  view = mount();
+  expect(buttons()).toHaveLength(1);
+  expect(view.container).toHaveTextContent("Prime");
+  totals(["201.10","0.00","201.10"]);
+  view.unmount();
+});
+`;
+
 export function projectTests(summary: string) {
+  if (isBudgetLedger(summary)) return startupTest + ledgerTests;
   if (!isChecklist(summary)) return startupTest;
   return startupTest + `
 import { screen, fireEvent } from "@testing-library/react";
@@ -191,6 +257,9 @@ form, nav, .filters, .input-group, li, label { display: flex; align-items: cente
 ul { padding: 0; list-style: none }
 li { padding: .65rem 0; border-bottom: 1px solid #e1e7ee }
 li button { margin-left: auto }
+.ledger-totals {display:flex; flex-wrap:wrap; gap:.75rem; margin-bottom:1.25rem}
+.ledger-totals p {flex:1; padding:.75rem; margin:0; border-radius:.6rem; background:#edf3fa}
+.ledger-totals strong {display:block; white-space:nowrap}
 li.completed label, li.completed span { text-decoration: line-through; color: #546478 }
 `;
 export function readyForReview(outcome?: import("./api").TaskOutcome | null) {
@@ -208,7 +277,20 @@ export function reviewDescription(description: string, taskId: string, outcome?:
     ...(isChecklist(description) ? [
       "Fichiers à examiner : src/App.tsx, src/ChecklistView.tsx, src/usePersistentState.ts, src/App.css et src/test/studio-startup.test.tsx.",
       "Le champ de saisie est temporaire. Vérifier la persistance des tâches et du filtre après remontage, ainsi que le rejet des espaces, le changement de statut et la suppression.",
-    ] : ["Consulter src/App.tsx et src/test/studio-startup.test.tsx."]),
+    ] : isBudgetLedger(description) ? ["Consulter src/EntryForm.tsx, src/App.tsx, src/usePersistentState.ts et src/test/studio-startup.test.tsx. Le test vérifie les totaux, le filtre et la suppression après remontage."] : ["Consulter src/App.tsx et src/test/studio-startup.test.tsx."]),
     "Reviewer : vérifier les preuves sur le projet actuel. Appeler studio_review_ticket avec le ticket courant et le verdict motivé avant de répondre. Un verdict en texte seul ne modifie pas le Kanban.",
+  ].join("\n");
+}
+
+export async function versionedBrief(message: string, app?: string) {
+  if (!app || !app.includes("Application en préparation") || !globalThis.crypto?.subtle) return message;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(app));
+  const version = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+  return [
+    message,
+    "Lecture initiale de src/App.tsx (fourni par le générateur) :",
+    app,
+    "Première opération write_code path=src/App.tsx expected_version=" + version,
+    "Ce fichier existe. Écris tout le module en un appel, imports, types, export default function App et JSX complet. Pas de fragments. Cette version ne vaut que pour la première écriture. Si le fichier change, relis-le avant correction.",
   ].join("\n");
 }

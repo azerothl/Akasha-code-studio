@@ -1,5 +1,6 @@
 import { checklistView } from "./checklistView";
-import { isChecklist, reviewDescription } from "./projectBootstrap";
+import { entryForm } from './entryForm';
+import { isBudgetLedger, isChecklist, reviewDescription, versionedBrief } from "./projectBootstrap";
 import { readyForReview, baseStyles, persistentStateHook, projectTests, frontendAcceptance, frontendIssues, localFrontendBrief, planningInstructions } from "./projectBootstrap";
 import { StudioPreviewPane } from "./studioPreviewPane";
 import { StudioComposer, defaultExecution } from "./studioComposer";
@@ -779,14 +780,20 @@ export default function App() {
           if (isChecklist(request.brief.ticket.description) && !files.includes("src/ChecklistView.tsx")) {
             await api.writeRawFile(request.projectId, "src/ChecklistView.tsx", checklistView);
           }
+          if (isBudgetLedger(request.brief.ticket.description) && !files.includes("src/EntryForm.tsx")) {
+            await api.writeRawFile(request.projectId, "src/EntryForm.tsx", entryForm);
+          }
           const path = "src/test/studio-startup.test.tsx";
           if (files.includes("src/App.tsx") && !files.includes(path)) {
             await api.writeRawFile(request.projectId, path, projectTests(request.brief.ticket.description));
           }
         }
+        const objective = request.brief && !isChecklist(request.brief.ticket.description)
+          ? await versionedBrief(request.brief.message, await api.readRawFile(request.projectId, "src/App.tsx").then(file => file.content).catch(() => undefined))
+          : request.brief?.message;
         const catalog = request.brief ? await api.getStudioExecutionCatalog().catch(() => null) : null;
         const goal = request.brief && catalog?.actions && catalog.goals ? {
-          objective: request.brief.message,
+          objective: objective!,
           criteria: frontendAcceptance,
           max_cycles: request.limits.cycles,
           max_seconds: request.limits.seconds,
@@ -799,7 +806,7 @@ export default function App() {
             })
           : undefined;
         const { task_id, studio_ticket_id } = await api.sendMessage({
-          message: request.brief?.message ?? [request.message, planningInstructions].join("\n\n"),
+          message: objective ?? [request.message, planningInstructions].join("\n\n"),
           ...(goal ? { studio_action: "goal" as const, studio_goal: goal } : {}),
           ...(ticket ? { studio_ticket_id: ticket.id, studio_acceptance_criteria: frontendAcceptance } : {}),
           ...(request.model ? { studio_model: request.model } : {}),
