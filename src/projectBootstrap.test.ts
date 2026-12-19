@@ -150,3 +150,37 @@ it("retains ordering requirements across languages", () => {
   expect(local("Offline reading list sorted by author").message).toContain("Tri demandé");
   expect(local("Carnet de sorties hors ligne").message).not.toContain("Tri demandé");
 });
+
+it("combines requested accessible controls and separate integer constraints", () => {
+  const summary = "Formulaire hors ligne avec heures entières et une case Urgent. Refuse les nombres non positifs.";
+  expect(projectTests(summary)).toContain("getAllByRole");
+  expect(projectTests(summary)).toContain("1.5");
+  expect(projectTests("Catalogue sans case à cocher")).toBe(startupTest);
+});
+
+import { reviewChecklist } from "./projectBootstrap";
+it("preserves individual acceptance clauses and decimal numbers for review", () => {
+  const notes = reviewChecklist("Champ de 2.5 unités. Lister les résultats.\nEffacer.");
+  expect(notes.slice(1,4)).toEqual(["1. Champ de 2.5 unités", "2. Lister les résultats", "3. Effacer."]);
+  expect(notes.join(" ")).toContain("chemin de soumission");
+});
+
+it("checks explicit zero states without inferring them from an empty list", () => {
+  expect(projectTests("Tableau hors ligne, total zéro si vide")).toContain("NaN|Infinity");
+  expect(projectTests("Liste vide au démarrage")).toBe(startupTest);
+});
+
+it("does not introduce an unsolicited ordering rule in review", () => {
+  expect(reviewChecklist("Journal personnel").join(" ")).not.toContain("Vérifie le tri");
+  expect(reviewChecklist("Liste triée par titre").join(" ")).toContain("Vérifie le tri");
+});
+
+it("isolates per-line calculations from independent aggregate requirements", () => {
+  expect(projectTests("Items with quantity, unit price and subtotal")).toContain("Sous-total absent");
+  expect(projectTests("Quantité, prix unitaire et sous-total global")).toBe(startupTest);
+});
+
+it("remounts the checked filter only when persistence is requested", () => {
+  expect(projectTests("Une case Actif. Conserve le filtre.")).toContain("again.checked");
+  expect(projectTests("Une case Actif")).not.toContain("again.checked");
+});

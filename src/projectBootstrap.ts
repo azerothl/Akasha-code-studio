@@ -23,6 +23,15 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
   if (/(historique|archiv|history)/i.test(summary) && !isChecklist(summary)) {
     criteria.push("Pour une archive groupée, garde un enregistrement par action dans un tableau de groupes {id, items: copie des lignes} sans aplatir ni remplacer les détails par un total. Rendu imbriqué : affiche chaque groupe et dans celui-ci CHAQUE ligne avec ses champs d’origine. Calcule les cumuls sur toutes les lignes. Interdis les groupes vides.");
   }
+  if (requiresLineProduct(summary)) {
+    criteria.push("Le contrôle des produits par ligne utilise form avec button submit, labels Quantité et Prix unitaire (ou Quantity et Unit price), champs number, et lignes li ou tbody tr. Chaque ligne affiche distinctement le résultat numérique du produit de ses deux facteurs.");
+  }
+  if (visibleZero(summary)) {
+    criteria.push("État vide : garde le résumé et les valeurs calculées visibles dès le premier rendu et après suppression du dernier élément. Affiche zéro avec la précision demandée et protège toute division par zéro.");
+  }
+  if (requiresCheckbox(summary)) {
+    criteria.push("Case demandée : utilise un input type=checkbox avec label accessible et checked contrôlé, pas un texte statique. Si le filtre doit persister, lie son booléen à usePersistentState<boolean>. Vérifie les deux états.");
+  }
   if (!range && positiveIntegerInput(summary) && !isChecklist(summary) && !isBudgetLedger(summary)) {
     criteria.push('Pour la saisie entière positive, form onSubmit avec bouton type="submit", input type="number" min={1} step={1} required. Avant mutation : Number puis Number.isSafeInteger et > 0. Ne tronque jamais via parseInt. Les champs décimaux restent distincts avec leur propre step.');
   }
@@ -174,8 +183,9 @@ export function projectTests(summary: string) {
   if (isBudgetLedger(summary)) return startupTest + ledgerTests;
   if (!isChecklist(summary)) {
     const range = integerRange(summary);
-    if (range) return startupTest + numericChecks(range);
-    return positiveIntegerInput(summary) ? startupTest + numericChecks({ min: 1 }) : startupTest;
+    const tests = startupTest + (requiresCheckbox(summary) ? checkboxChecks(summary) : "") + (visibleZero(summary) ? emptyStateChecks : "") + (requiresLineProduct(summary) ? lineProductChecks : "");
+    if (range) return tests + numericChecks(range);
+    return positiveIntegerInput(summary) ? tests + numericChecks({ min: 1 }) : tests;
   }
   return startupTest + `
 import { screen, fireEvent } from "@testing-library/react";
@@ -299,7 +309,7 @@ export function reviewDescription(description: string, taskId: string, outcome?:
     ...(isChecklist(description) ? [
       "Fichiers à examiner : src/App.tsx, src/ChecklistView.tsx, src/usePersistentState.ts, src/App.css et src/test/studio-startup.test.tsx.",
       "Le champ de saisie est temporaire. Vérifier la persistance des tâches et du filtre après remontage, ainsi que le rejet des espaces, le changement de statut et la suppression.",
-    ] : isBudgetLedger(description) ? ["Consulter src/EntryForm.tsx, src/App.tsx, src/usePersistentState.ts et src/test/studio-startup.test.tsx. Le test vérifie les totaux, le filtre et la suppression après remontage."] : ["Relire src/App.tsx et src/test/studio-startup.test.tsx. Distinguer les tests de démarrage des preuves fonctionnelles. Vérifier chaque exigence du texte original dans le rendu JSX et les gestionnaires, en particulier les valeurs par ligne, les agrégats, la validation et la persistance. Lorsque pertinent, vérifier les détails de plusieurs lignes par groupe et l’ordre visible après deux insertions en ordre inverse. Demander des corrections si un élément manque."]),
+    ] : isBudgetLedger(description) ? ["Consulter src/EntryForm.tsx, src/App.tsx, src/usePersistentState.ts et src/test/studio-startup.test.tsx. Le test vérifie les totaux, le filtre et la suppression après remontage."] : reviewChecklist(description)),
     "Reviewer : vérifier les preuves sur le projet actuel. Appeler studio_review_ticket avec le ticket courant et le verdict motivé avant de répondre. Un verdict en texte seul ne modifie pas le Kanban.",
   ].join("\n");
 }
@@ -326,7 +336,43 @@ export function integerRange(summary: string) {
   return { min, max };
 }
 
+function requiresCheckbox(summary: string) {
+  return /\b(?:une case|case à cocher|checkbox)\b/i.test(summary)
+    && !/\b(?:sans|pas de|no) (?:case|checkbox)\b/i.test(summary);
+}
+
+function checkboxChecks(summary: string) {
+  const persist = /(?:persist|conserv|sauvegard|restore|remember)[^.]{0,80}(?:filtre|filter|checkbox|case à cocher)/iu.test(summary);
+  const remount = persist ? `
+  view.unmount();
+  const restored = render(<StrictMode><App /></StrictMode>);
+  const again = restored.getAllByRole("checkbox", { name: /\\S/ })[boxes.indexOf(box)] as HTMLInputElement;
+  expect(again.checked).toBe(!before);
+  act(() => again.click());
+  expect(again.checked).toBe(before);
+  restored.unmount();` : `
+  act(() => box.click());
+  expect(box.checked).toBe(before);
+  view.unmount();`;
+  return String.raw`
+test("une case demandée est interactive et accessible", () => {
+  const view = render(<StrictMode><App /></StrictMode>);
+  const boxes = view.getAllByRole("checkbox", { name: /\S/ });
+  const box = boxes.find(b => b instanceof HTMLInputElement && !b.disabled) as HTMLInputElement;
+  expect(box).toBeDefined();
+  const before = box.checked;
+  act(() => box.click());
+  expect(box.checked).toBe(!before);
+${remount}
+});
+import { act } from "@testing-library/react";
+`;
+}
+
 function positiveIntegerInput(summary: string) {
+  if (/\b(?:entiers?|entières?|integers?)\b/i.test(summary)
+      && /(?:refus|rejet|interdi|reject)[^.]*\bnon[- ]positi/i.test(summary)
+      && /formulaire|saisir|saisie|entrer|input|enter|form\b/i.test(summary)) return true;
   return /\b(?:entiers?|entières?)\s+(?:strictement\s+)?positi(?:fs?|ves?)\b|\bpositive integers?\b/i.test(summary)
     && /formulaire|saisir|saisie|entrer|input|enter|form\b/i.test(summary);
 }
@@ -365,3 +411,65 @@ test("un champ entier refuse les entrées invalides sans créer de ligne", () =>
 });
 `;
 }
+
+export function reviewChecklist(description: string) {
+  const clauses = description.split(/(?:[.!?;]\s+|\n+)/u).map(s => s.trim()).filter(Boolean);
+  return [
+    "Audit de conformité. Compare dans l’ordre chaque exigence au code observé.",
+    ...clauses.map((clause, i) => (i + 1) + ". " + clause),
+    "Dans review_notes, pour chaque numéro, précise la preuve dans App.tsx ou le manque concret. Pour les listes, simule une ligne avec des valeurs distinctes et énumère ses sorties visibles. Des opérandes affichés ne prouvent pas que leur résultat est affiché. Distingue données par ligne, groupes et agrégats.",
+    ...(/(?:^|\s)(?:tri(?:er|é(?:e)?s?|s?)|sort(?:ed|ing)?)(?=\s|[.,;]|$)/iu.test(description)
+      ? ["Vérifie le tri avec deux insertions inversées."] : []),
+    "Seules les exigences numérotées ci-dessus sont obligatoires. Pour refuser, cite littéralement la phrase demandée, ce qui est observé et un contre-exemple reproductible. Écarte les préférences et exigences non demandées. N’exige pas de tests supplémentaires comme condition de validation. Distingue limite de couverture et défaut de réalisation.",
+    "Vérifie le chemin de soumission réel avant de déclarer un défaut. Un input number dans un form validé nativement a un pas de 1 par défaut, relatif à min. Ne recommande pas de tronquer une saisie invalide. Cite la portée réelle de studio-startup.test.tsx. Ne confonds pas absence de couverture et défaut prouvé.",
+  ];
+}
+
+function visibleZero(summary: string) {
+  return /(?:zéro|\b0|zero)\s+(?:si vide|if empty|when empty)/iu.test(summary);
+}
+
+const emptyStateChecks = String.raw`
+test("la valeur zéro demandée est affichée au démarrage", () => {
+  localStorage.clear();
+  const view = render(<StrictMode><App /></StrictMode>);
+  const content = view.container.cloneNode(true) as HTMLElement;
+  content.querySelectorAll("input,select,button,textarea,script,style").forEach(el => el.remove());
+  expect(content.textContent).toMatch(/(?:^|[^0-9])0(?:[.,]0+)?(?![0-9.,])/);
+  expect(content.textContent).not.toMatch(/NaN|Infinity/);
+  view.unmount();
+});
+`;
+
+function requiresLineProduct(summary: string) {
+  return /quantité|quantity/iu.test(summary) && /prix unitaire|unit price/iu.test(summary)
+    && /(?:lignes?|rows?|items?)[^.]{0,40}(?:sous[- ]total|subtotal)|(?:sous[- ]total|subtotal)[^.]{0,30}(?:ligne|row|item)/iu.test(summary);
+}
+
+const lineProductChecks = String.raw`
+import { fireEvent as inputEvent } from "@testing-library/react";
+
+test("le sous-total est visible dans sa propre ligne", () => {
+  localStorage.clear();
+  const view = render(<StrictMode><App /></StrictMode>);
+  const fill = (el: HTMLElement, value: string) => inputEvent.change(el, {target: {value}});
+  const qty = view.getByRole("spinbutton", {name: /quantité|quantity/i});
+  const price = view.getByRole("spinbutton", {name: /prix unitaire|unit price/i});
+  const form = qty.closest("form")!;
+  expect(form).not.toBeNull();
+  const name = form.querySelector<HTMLInputElement>('input[type="text"], input:not([type])');
+  for (const [label, count, unit] of [["Alpha", 2, 4.25], ["Beta", 3, 5.25]] as const) {
+    if (name) fill(name, label);
+    fill(qty, String(count));
+    fill(price, String(unit));
+    inputEvent.click(form.querySelector<HTMLButtonElement>('button[type="submit"],button:not([type])')!);
+    const rows = Array.from(view.container.querySelectorAll("li,tbody tr,[role=listitem]"));
+    const expected = (count * unit).toFixed(2);
+    expect(rows.some(row => {
+      const text = (Array.from(row.children).map(c => c.textContent).join(" ") || row.textContent || "").replace(/,/g, ".");
+      return (!name || text.includes(label)) && text.split(/[^0-9.]+/).some(x => x && Number(x) === Number(expected));
+    }), "Sous-total absent dans la ligne " + label + " : " + expected).toBe(true);
+  }
+  view.unmount();
+});
+`;
