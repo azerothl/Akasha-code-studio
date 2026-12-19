@@ -1,3 +1,5 @@
+import { checklistView } from "./checklistView";
+import { isChecklist } from "./projectBootstrap";
 import { readyForReview, baseStyles, persistentStateHook, projectTests, frontendAcceptance, frontendIssues, localFrontendBrief, planningInstructions } from "./projectBootstrap";
 import { StudioPreviewPane } from "./studioPreviewPane";
 import { StudioComposer, defaultExecution } from "./studioComposer";
@@ -773,6 +775,9 @@ export default function App() {
           if (!install.ok && !install.skipped) throw new Error(install.reason ?? "Installation npm impossible");
           if (/localStorage/i.test(request.brief.ticket.description) && !files.includes("src/usePersistentState.ts")) {
             await api.writeRawFile(request.projectId, "src/usePersistentState.ts", persistentStateHook(request.projectId));
+          }
+          if (isChecklist(request.brief.ticket.description) && !files.includes("src/ChecklistView.tsx")) {
+            await api.writeRawFile(request.projectId, "src/ChecklistView.tsx", checklistView);
           }
           const path = "src/test/studio-startup.test.tsx";
           if (files.includes("src/App.tsx") && !files.includes(path)) {

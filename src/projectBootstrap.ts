@@ -16,7 +16,15 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
     criteria.push("Utilise un formulaire avec onSubmit pour Entrée, des cases à cocher natives et des boutons de filtre dont les textes visibles sont exactement Toutes, Actives, Terminées. Garde le code TSX court et vérifie les balises fermantes.");
   }
   return {
-    message: ["Le ticket existe déjà. Respecte TOUS les critères ci-dessous sans créer de ticket supplémentaire. Implémente directement cette application dans le projet Vite existant avec les outils de fichiers. Remplace le contenu provisoire de src/App.tsx. Importe './App.css' déjà fourni. Utilise du React standard sans styled-jsx.", ...criteria, "Déclare tous les hooks avant les calculs dérivés. Pour chaque filtre, vérifie les cas inclus et exclus. Le test Vitest est déjà fourni dans src/test/studio-startup.test.tsx. Conserve-le intact. Les dépendances sont déjà installées. Écris directement src/App.tsx avec write_code. Nul besoin de chercher package.json. Lance npm run build et npm test."].join("\n"),
+    message: isChecklist(summary) ? [
+      summary,
+      "Remplace uniquement src/App.tsx avec write_code. Exporte App par défaut et importe './App.css'.",
+      "Vue contrôlée fournie, ne réécris pas son JSX. Import nommé { ChecklistView, type Item, type Filter } depuis './ChecklistView'.",
+      "Item = {id:string, text:string, completed:boolean}. Filter = 'Toutes' | 'Actives' | 'Terminées'.",
+      "Props obligatoires de ChecklistView : title (français), items (Item[] filtrés), filter (Filter), onFilter (nouveau Filter), onAdd (texte brut), onToggle et onRemove (id string).",
+      "Implémente l'état, les mutations, le rejet des espaces et le filtrage dans App. Utilise usePersistentState<Item[]>('items', []) importé par nom depuis './usePersistentState'.",
+      "Les tests Vitest sont fournis, ne les modifie pas. Les dépendances sont prêtes. Le daemon vérifie le build et les tests."
+    ].join("\n") : ["Le ticket existe déjà. Respecte TOUS les critères ci-dessous sans créer de ticket supplémentaire. Implémente directement cette application dans le projet Vite existant avec les outils de fichiers. Remplace le contenu provisoire de src/App.tsx. Importe './App.css' déjà fourni. Utilise du React standard sans styled-jsx.", ...criteria, "Déclare tous les hooks avant les calculs dérivés. Pour chaque filtre, vérifie les cas inclus et exclus. Le test Vitest est déjà fourni dans src/test/studio-startup.test.tsx. Conserve-le intact. Les dépendances sont déjà installées. Écris directement src/App.tsx avec write_code. Nul besoin de chercher package.json. Lance npm run build et npm test."].join("\n"),
     ticket: {
       title: "Interface locale — " + summary.slice(0, 90),
       assigned_agent: "studio_frontend",
@@ -41,7 +49,7 @@ export function frontendIssues(summary: string, app: string, css: string) {
       issues.push("Perte de données probable sous StrictMode. Lire localStorage dans un initialiseur useState(() => ...) avec try/catch, supprimer l'effet de lecture, garder l'effet de sauvegarde. Tester un remontage après modification.");
     }
   }
-  const labels = summary.match(/\bfiltres?\s*:?\s*([^.;\n]+)/i)?.[1]?.split(/\s*,\s*|\s+et\s+/i) ?? [];
+  const labels = app.includes("from './ChecklistView'") || app.includes('from "./ChecklistView"') ? [] : summary.match(/\bfiltres?\s*:?\s*([^.;\n]+)/i)?.[1]?.split(/\s*,\s*|\s+et\s+/i) ?? [];
   if (labels.length >= 2 && labels.slice(0, 2).every(label => !app.toLowerCase().includes(label.trim().toLowerCase()))) {
     issues.push("Vérifier les libellés visibles des filtres dans la langue et avec les noms du résumé.");
   }
@@ -73,7 +81,7 @@ test("affiche une interface après démarrage et remontage sous StrictMode", () 
 });
 `;
 
-function isChecklist(summary: string) {
+export function isChecklist(summary: string) {
   const checklist = [/todo|tâches/i, /entrée/i, /vides?/i, /coch/i, /localStorage/i, /filtres/i, /toutes/i, /actives/i, /terminées/i];
   return checklist.every(pattern => pattern.test(summary));
 }
@@ -116,6 +124,14 @@ test("liste à cocher : saisie, filtres et conservation après remontage", () =>
   expect(screen.getByRole("checkbox")).toBeChecked();
   filter(/^Toutes/i);
   expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+  const checked = screen.getByRole("checkbox", {checked: true});
+  fireEvent.click(checked);
+  expect(screen.queryByRole("checkbox", {checked: true})).toBeNull();
+  const row = screen.getByText("Lire un roman").closest("li");
+  expect(row).not.toBeNull();
+  fireEvent.click(row!.querySelector("button")!);
+  expect(screen.queryByText("Lire un roman")).toBeNull();
+  expect(screen.getByText("Faire les courses")).toBeVisible();
 });
 `;
 }

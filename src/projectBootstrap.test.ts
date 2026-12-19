@@ -48,3 +48,27 @@ it("scopes storage by project when an origin is reused", () => {
   expect(code).toContain("setItem(storageKey,");
   expect(code).not.toEqual(persistentStateHook("beta"));
 });
+
+import {isChecklist} from "./projectBootstrap";
+import {checklistView} from "./checklistView";
+
+it("keeps list logic in the generated app and checks removal and unchecking", () => {
+  const request = "Tâches par Entrée, sans vides, coche, localStorage et filtres Toutes Actives Terminées";
+  const brief = localFrontendBrief(request, "vite_react_ts", "free", false)!;
+  expect(isChecklist(request)).toBe(true);
+  expect(brief.message).toContain("onRemove");
+  expect(brief.message).toContain("usePersistentState");
+  expect(checklistView).not.toContain("localStorage");
+  expect(checklistView).not.toContain(".filter(");
+  expect(projectTests(request)).toContain("not.toBeNull");
+  expect(projectTests(request)).toContain("checked: true");
+  expect(projectTests(request)).toContain('queryByText("Lire un roman")');
+  expect(frontendIssues(request, "import {ChecklistView} from './ChecklistView'; usePersistentState()", "main {}")).toEqual([]);
+});
+
+it("does not apply the checklist view to unrelated local projects", () => {
+  const brief = localFrontendBrief("Journal personnel avec localStorage", "vite_react_ts", "free", false)!;
+  expect(isChecklist(brief.ticket.description)).toBe(false);
+  expect(brief.message).not.toContain("ChecklistView");
+  expect(projectTests(brief.ticket.description)).toBe(startupTest);
+});
