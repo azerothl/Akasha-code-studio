@@ -1,4 +1,4 @@
-import { persistentStateHook, projectTests, frontendAcceptance, frontendIssues, localFrontendBrief, planningInstructions } from "./projectBootstrap";
+import { readyForReview, baseStyles, persistentStateHook, projectTests, frontendAcceptance, frontendIssues, localFrontendBrief, planningInstructions } from "./projectBootstrap";
 import { StudioPreviewPane } from "./studioPreviewPane";
 import { StudioComposer, defaultExecution } from "./studioComposer";
 import { parseStudioAction } from "./studioActions";
@@ -332,6 +332,7 @@ export default function App() {
     name: string;
     message: string;
     brief?: ReturnType<typeof localFrontendBrief>;
+    limits: Pick<typeof executionOptions, "cycles" | "seconds" | "tokens">;
     model?: { provider: string; model: string };
     codeMode: StudioCodeMode;
     ticketEnforcementMode: "off" | "soft" | "strict";
@@ -764,23 +765,41 @@ export default function App() {
       try {
         if (request.brief) {
           const files = await api.listFiles(request.projectId);
+          if (!files.includes("src/App.css")) {
+            await api.writeRawFile(request.projectId, "src/App.css", baseStyles);
+          }
+          setStatus("Installation des dépendances du projet Vite…");
+          const install = await api.installStudioDeps(request.projectId);
+          if (!install.ok && !install.skipped) throw new Error(install.reason ?? "Installation npm impossible");
           if (/localStorage/i.test(request.brief.ticket.description) && !files.includes("src/usePersistentState.ts")) {
-            await api.writeRawFile(request.projectId, "src/usePersistentState.ts", persistentStateHook);
+            await api.writeRawFile(request.projectId, "src/usePersistentState.ts", persistentStateHook(request.projectId));
           }
           const path = "src/test/studio-startup.test.tsx";
           if (files.includes("src/App.tsx") && !files.includes(path)) {
             await api.writeRawFile(request.projectId, path, projectTests(request.brief.ticket.description));
           }
         }
+        const catalog = request.brief ? await api.getStudioExecutionCatalog().catch(() => null) : null;
+        const goal = request.brief && catalog?.actions && catalog.goals ? {
+          objective: request.brief.message,
+          criteria: frontendAcceptance,
+          max_cycles: request.limits.cycles,
+          max_seconds: request.limits.seconds,
+          max_tokens: request.limits.tokens,
+        } : undefined;
         const ticket = request.brief
-          ? await api.createStudioTicket(request.projectId, request.brief.ticket)
+          ? await api.createStudioTicket(request.projectId, {
+              ...request.brief.ticket,
+              ...(goal ? { assigned_agent: "studio_fullstack" } : {}),
+            })
           : undefined;
         const { task_id, studio_ticket_id } = await api.sendMessage({
           message: request.brief?.message ?? [request.message, planningInstructions].join("\n\n"),
+          ...(goal ? { studio_action: "goal" as const, studio_goal: goal } : {}),
           ...(ticket ? { studio_ticket_id: ticket.id, studio_acceptance_criteria: frontendAcceptance } : {}),
           ...(request.model ? { studio_model: request.model } : {}),
           studio_project_id: request.projectId,
-          studio_assigned_agent: ticket?.assigned_agent ?? "studio_project_manager",
+          studio_assigned_agent: goal ? 'studio_fullstack' : ticket?.assigned_agent ?? "studio_project_manager",
           studio_code_mode: request.codeMode,
           studio_ticket_enforcement_mode: request.ticketEnforcementMode,
         });
@@ -822,11 +841,16 @@ export default function App() {
             const styles = [...source.content.matchAll(/import\s+["']\.\/([\w./-]+\.css)["']/g)];
             const css = await Promise.all(styles.map(async ([, path]) =>
               (await api.readRawFile(request.projectId, "src/" + path)).content ?? ""));
-            const issues = frontendIssues(request.brief.ticket.description, source.content, css.join("\\n"));
-            if (!active()) return;
+            const issues = frontendIssues(request.brief.ticket.description, source.content, css.join("\n"));
             if (!active()) return;
             if (!issues.length) {
-              setStatus("Contrôle statique terminé. Parcours à vérifier dans l’aperçu.");
+              if (ticket && readyForReview(result.outcome)) {
+                const state = await api.getStudioTicket(request.projectId, ticket.id);
+                if (active() && state.ticket.status === "in_progress" && state.ticket.related_task_id === current) {
+                  await api.patchStudioTicket(request.projectId, ticket.id, { status: "review" });
+                }
+              }
+              if (active()) setStatus("Contrôle statique terminé. Parcours à vérifier dans l’aperçu.");
               return;
             }
             if (attempt === 1) {
@@ -834,10 +858,11 @@ export default function App() {
               return;
             }
             const correction = ["Délègue à studio_frontend la correction des fichiers concernés. Transmets tous les diagnostics suivants. Relis les fichiers avant modification, sans supprimer les tests.", ...issues,
-              "Résumé à respecter : " + request.brief.ticket.description, "Vérifie les tests et le build."].join("\\n");
+              "Résumé à respecter : " + request.brief.ticket.description, "Vérifie les tests et le build."].join("\n");
             setStatus("Vérification : correction automatique en cours…");
             const repair = await api.sendMessage({
               message: correction,
+              ...(ticket ? {studio_ticket_id: ticket.id} : {}),
               studio_acceptance_criteria: frontendAcceptance,
               studio_project_id: request.projectId,
               studio_assigned_agent: "studio_frontend",
@@ -848,7 +873,7 @@ export default function App() {
             current = repair.task_id;
             if (!active()) return;
             saveActiveTask(request.projectId, current);
-            setChat(rows => [...rows, { role: "assistant", text: "Correction automatique demandée\\n" + correction,
+            setChat(rows => [...rows, { role: "assistant", text: "Correction automatique demandée\n" + correction,
               studio_ticket_id: repair.studio_ticket_id ?? undefined }]);
             await pollTask(current, controller.signal, request.projectId);
           }
@@ -1080,6 +1105,7 @@ export default function App() {
       // Keep the original brief in chat, separate from execution instructions.
       const message = buildInitialProjectRequest(name, summary);
       setPendingProjectBootstrap({
+        limits: executionOptions,
         brief: localFrontendBrief(summary, newStackPresetId, codeMode,
           newStackAddons.backend.length > 0 || newStackAddons.data.length > 0),
         projectId: p.id,

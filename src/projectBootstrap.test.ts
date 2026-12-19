@@ -30,3 +30,21 @@ it("only adds checklist assertions for the matching requested behavior", () => {
   expect(projectTests("Notes locales")).toBe(startupTest);
   expect(projectTests("Tâches par Entrée, sans vides, coche, localStorage et filtres Toutes Actives Terminées")).toContain("toBeChecked");
 });
+import {readyForReview} from "./projectBootstrap";
+
+it("requires both command receipts for review", () => {
+  const result = {schema_version: 1, termination_reason: "success", result:"succeeded", acceptance_verified: true,
+    verification: ["production", "regression"].map(id => ({kind:"acceptance", id, status:"passed", exit_code:0}))};
+  expect(readyForReview(result)).toBe(true);
+  expect(readyForReview({...result, acceptance_verified:false})).toBe(false);
+  expect(readyForReview({...result, verification:result.verification.slice(1)})).toBe(false);
+});
+import {persistentStateHook} from "./projectBootstrap";
+
+it("scopes storage by project when an origin is reused", () => {
+  const code = persistentStateHook("alpha");
+  expect(code).toContain('"studio:alpha:" + key');
+  expect(code).toContain("getItem(storageKey)");
+  expect(code).toContain("setItem(storageKey,");
+  expect(code).not.toEqual(persistentStateHook("beta"));
+});

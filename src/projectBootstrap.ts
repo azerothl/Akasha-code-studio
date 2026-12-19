@@ -13,7 +13,7 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
     criteria.push("Importer { usePersistentState } depuis './usePersistentState' (déjà fourni). Pour chaque état persistant remplacer useState par usePersistentState<Type>('clé', valeurInitiale). Aucun effet de lecture ou écriture dans App.tsx. Vérifier le remontage sous StrictMode.");
   }
   return {
-    message: ["Le ticket existe déjà. Délègue à studio_frontend avec le résumé et TOUS les critères ci-dessous mot pour mot, sans créer de ticket supplémentaire. Implémente directement cette application dans le projet Vite existant avec les outils de fichiers. Remplace le contenu provisoire de src/App.tsx. Écris src/App.css puis importe-le dans src/App.tsx. Utilise du React standard sans styled-jsx.", ...criteria, "Déclare tous les hooks avant les calculs dérivés. Pour chaque filtre, vérifie les cas inclus et exclus. Le test Vitest est déjà fourni dans src/test/studio-startup.test.tsx. Conserve-le intact. Concentre les modifications sur src/App.tsx et src/App.css. Installe les dépendances si nécessaire. Le daemon vérifie npm run build et npm test."].join("\n"),
+    message: ["Le ticket existe déjà. Respecte TOUS les critères ci-dessous sans créer de ticket supplémentaire. Implémente directement cette application dans le projet Vite existant avec les outils de fichiers. Remplace le contenu provisoire de src/App.tsx. Importe './App.css' déjà fourni. Utilise du React standard sans styled-jsx.", ...criteria, "Déclare tous les hooks avant les calculs dérivés. Pour chaque filtre, vérifie les cas inclus et exclus. Le test Vitest est déjà fourni dans src/test/studio-startup.test.tsx. Conserve-le intact. Les dépendances sont déjà installées. Écris directement src/App.tsx avec write_code. Nul besoin de chercher package.json. Lance npm run build et npm test."].join("\n"),
     ticket: {
       title: "Interface locale — " + summary.slice(0, 90),
       assigned_agent: "studio_frontend",
@@ -108,13 +108,15 @@ test("liste à cocher : saisie, filtres et conservation après remontage", () =>
 `;
 }
 
-export const persistentStateHook = `import { useEffect, useState } from "react";
+export function persistentStateHook(projectId: string) {
+  return `import { useEffect, useState } from "react";
 
 // One stable storage key per state for the lifetime of the component.
 export function usePersistentState<T>(key: string, initial: T) {
+  const storageKey = ${JSON.stringify('studio:' + projectId + ':')} + key;
   const [value, setValue] = useState<T>(() => {
     try {
-      const raw = localStorage.getItem(key);
+      const raw = localStorage.getItem(storageKey);
       if (raw === null) return initial;
       const parsed = JSON.parse(raw);
       if (Array.isArray(initial) && !Array.isArray(parsed)) return initial;
@@ -125,11 +127,37 @@ export function usePersistentState<T>(key: string, initial: T) {
   });
   useEffect(() => {
     try {
-      localStorage.setItem(key, JSON.stringify(value));
+      localStorage.setItem(storageKey, JSON.stringify(value));
     } catch {
       console.warn("Stockage local indisponible. Modifications conservées en mémoire.");
     }
-  }, [key, value]);
+  }, [storageKey, value]);
   return [value, setValue] as const;
 }
 `;
+}
+
+export const baseStyles = `
+*, *::before, *::after { box-sizing: border-box }
+body { margin: 0; background: #f3f6fa; color: #172338; font: 1rem/1.5 system-ui, sans-serif; overflow-wrap: anywhere }
+#root { max-width: 44rem; margin: 5vh auto; padding: 1rem }
+#root > :first-child { background: white; border: 1px solid #dfe5ec; border-radius: 1rem; padding: clamp(1rem, 4vw, 2rem); box-shadow: 0 6px 24px #2040680d }
+h1 { margin-top: 0; font-size: 1.65rem }
+input, button, select, textarea { max-width: 100%; font: inherit; border-radius: .5rem; border: 1px solid #acbacc; padding: .5rem .75rem }
+input:not([type=checkbox]) { flex: 1; min-width: 0; width: 100% }
+input[type=checkbox] { width: 1.15rem; height: 1.15rem; accent-color: #165bb6 }
+button { cursor: pointer; color: #164983; background: #fff }
+button:hover { background: #edf5ff }
+button[aria-pressed=true], button.active, button[type=submit] { background: #154e9c; color: white; border-color: #154e9c }
+button:focus-visible, input:focus-visible { outline: 3px solid #3980db; outline-offset: 2px }
+form, nav, .filters, .input-group, li, label { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap }
+ul { padding: 0; list-style: none }
+li { padding: .65rem 0; border-bottom: 1px solid #e1e7ee }
+li button { margin-left: auto }
+li.completed label, li.completed span { text-decoration: line-through; color: #546478 }
+`;
+export function readyForReview(outcome?: import("./api").TaskOutcome | null) {
+  return outcome?.acceptance_verified === true && outcome.result === "succeeded"
+    && frontendAcceptance.criteria.every(({id}) => outcome.verification.some(check =>
+      check.kind === "acceptance" && check.id === id && check.status === "passed" && check.exit_code === 0));
+}
