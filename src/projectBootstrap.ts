@@ -57,7 +57,7 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
       "Les tests Vitest sont fournis, ne les modifie pas. Les dépendances sont prêtes. Le daemon vérifie le build et les tests."
     ].join("\n") : [
       "Ticket existant. Première action write_code sur src/App.tsx (simple placeholder à remplacer entièrement). Un seul fichier complet avec export default App. Importe React et tous les hooks utilisés en tête de fichier, puis './App.css' fourni. Pas de dépendance externe. Code compact. Listes typées avec id stable, résultats dérivés à chaque rendu. Pour les select natifs garde des string simples, sans cast TS dans le JSX. Labels associés. En JSX écris les compteurs {n}/{max} sans dollar parasite. Vérifie le texte rendu, aucun NaN ni undefined. Sépare les valeurs voisines. Pour les nombres conserve la saisie en string initialement vide, refuse le vide avant conversion Number au submit, accepte les décimales demandées via step='any'.",
-      "Avant écriture, associe chaque exigence à un élément visible ou à une règle vérifiable. Dans une liste, affiche toutes les valeurs demandées pour chaque ligne, y compris les résultats calculés. Les agrégats globaux ne remplacent pas les calculs par ligne. Respecte les unités, seuils et arrondis. Utilise des champs natifs adaptés, rejette les chaînes vides après trim et valide les nombres avant mutation.",
+      "Avant écriture, associe chaque exigence à un élément visible ou à une règle vérifiable. Pour chaque ligne, écris dans le JSX la liste complète des valeurs demandées. Rends chaque total, taux, prix ou bilan demandé par élément directement dans le map, même si les opérandes sont visibles. Les agrégats globaux ne remplacent pas les calculs par ligne. Respecte les unités, seuils et arrondis. Utilise des champs natifs adaptés, rejette les chaînes vides après trim et valide les nombres avant mutation.",
       ...criteria,
       ...(integerGroup(summary) ? ["Pour le groupe de champs entiers, step='1' et required dans un formulaire natif. Vérifie Number.isInteger(Number(v)) et v.trim() avant insertion pour chaque champ. Ne tronque pas les fractions avec parseInt."] : []),
       ...(onlyLabel(summary) ? ["Libellé exact de la case : " + onlyLabel(summary) + ". Décochée au démarrage, cochée pour restreindre les résultats, sans inversion."] : []),
@@ -351,12 +351,14 @@ export function integerRange(summary: string) {
 
 // Exercise explicit add-and-list briefs without assuming a business domain.
 function integerGroup(summary: string) {
-  return /(?:formulaire|saisie)[^.]{0,100}\bet\b[^.,]{1,48}\b(?:entiers|entières)\b/iu.test(summary)
-    && !/(?:décima|fraction|prix|montant|pourcentage|euros?)/iu.test(summary);
+  // Decimals in output formatting do not change the type of the input fields.
+  const inputs = summary.match(/(?:formulaire|saisie)[^.]{1,180}/iu)?.[0] ?? "";
+  return /\bet\b[^.,]{1,48}\b(?:entiers|entières)\b/iu.test(inputs)
+    && !/(?:décima|fraction|prix|montant|pourcentage|euros?)/iu.test(inputs);
 }
 
 function requiresPresentNumbers(summary: string) {
-  return /(?:refus|rejet|interdi)[^.]{0,100}(?:absent|manquant)|(?:nombres?|valeurs?|champs?) (?:numériques? )?obligatoires?/iu.test(summary);
+  return (integerGroup(summary) && /obligatoires?/iu.test(summary)) || /(?:refus|rejet|interdi)[^.]{0,100}(?:absent|manquant)|(?:nombres?|valeurs?|champs?) (?:numériques? )?obligatoires?/iu.test(summary);
 }
 
 function interactionChecks(summary: string) {
@@ -506,7 +508,7 @@ export function reviewChecklist(description: string) {
   return [
     "Audit de conformité. Compare dans l’ordre chaque exigence au code observé.",
     ...clauses.map((clause, i) => (i + 1) + ". " + clause),
-    "Dans review_notes, pour chaque numéro, précise la preuve dans App.tsx ou le manque concret. Pour les listes, simule une ligne avec des valeurs distinctes et énumère ses sorties visibles. Des opérandes affichés ne prouvent pas que leur résultat est affiché. Distingue données par ligne, groupes et agrégats.",
+    "Dans review_notes, groupe les numéros conformes et résume les preuves dans App.tsx en quelques phrases courtes. Pour tout manque, identifie le numéro et le défaut. Pour les listes, simule une ligne avec des valeurs distinctes et énumère ses sorties visibles. Des opérandes affichés ne prouvent pas que leur résultat est affiché. Distingue données par ligne, groupes et agrégats.",
     ...(/(?:^|\s)(?:tri(?:er|é(?:e)?s?|s?)|sort(?:ed|ing)?)(?=\s|[.,;]|$)/iu.test(description)
       ? ["Vérifie le tri avec deux insertions inversées."] : []),
     "Seules les exigences numérotées ci-dessus sont obligatoires. Pour refuser, cite littéralement la phrase demandée, ce qui est observé et un contre-exemple reproductible. Écarte les préférences et exigences non demandées. N’exige pas de tests supplémentaires comme condition de validation. Distingue limite de couverture et défaut de réalisation.",

@@ -215,5 +215,11 @@ it("uses distinct example endpoints for numeric intervals", () => {
 it("checks fractional submissions for an integer group, excluding mixed decimals", () => {
   const request = "Formulaire Nom, A et B entiers. Liste, bouton Ajouter, localStorage.";
   expect(projectTests(request)).toContain("Une fraction");
-  expect(projectTests(request + " Prix décimal.")).not.toContain("Une fraction");
+  expect(projectTests(request.replace("Nom,", "Nom, prix décimal,"))).not.toContain("Une fraction");
+});
+
+it("keeps integer input checks when only the output uses decimals", () => {
+  const tests = projectTests("Formulaire Nom, A et B entiers obligatoires, bouton Ajouter. Liste avec résultat à deux décimales en euros. localStorage.");
+  expect(tests).toContain("Une fraction");
+  expect(tests).toContain("Un nombre obligatoire vide");
 });
