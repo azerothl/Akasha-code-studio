@@ -75,3 +75,16 @@ it("does not apply the checklist view to unrelated local projects", () => {
   expect(brief.message).not.toContain("ChecklistView");
   expect(projectTests(brief.ticket.description)).toBe(startupTest);
 });
+
+it("checks filter restoration after every filter change and documents the reviewer action", () => {
+  const request = "Tâches par Entrée, sans vides, coche, localStorage et filtres Toutes Actives Terminées";
+  const brief = localFrontendBrief(request, "vite_react_ts", "free", false)!;
+  expect(brief.message).toContain("usePersistentState<Filter>");
+  expect(projectTests(request)).toMatch(/fireEvent\.click\(screen\.getByText\(name\)\);\s+view\.unmount\(\);\s+view = mount\(\);\s+expect.*aria-pressed/);
+  const receipts = ["production", "regression"].map(id => ({kind:"acceptance", id, status:"passed", exit_code:0}));
+  const outcome = {schema_version:1, termination_reason:"success", result:"succeeded", acceptance_verified:true, verification:receipts};
+  const description = reviewDescription(request, "task", outcome);
+  expect(description).toContain("src/usePersistentState.ts,");
+  expect(description).toContain("studio_review_ticket");
+  expect(reviewDescription(request, "task", {...outcome, verification:receipts.slice(1)})).toBe(request);
+});

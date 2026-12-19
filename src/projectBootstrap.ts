@@ -13,6 +13,7 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
     criteria.push("Importer { usePersistentState } depuis './usePersistentState' (fichier fourni src/usePersistentState.ts). Pour chaque état persistant remplacer useState par usePersistentState<Type>('clé', valeurInitiale). Aucun effet de lecture ou écriture dans App.tsx. Vérifier le remontage sous StrictMode.");
   }
   if (isChecklist(summary)) {
+    criteria.push("Restaurer le filtre actif après rechargement. Le test src/test/studio-startup.test.tsx vérifie les trois filtres après remontage, les tâches et la suppression.");
     criteria.push("Vérifier dans src/ChecklistView.tsx le formulaire avec onSubmit pour Entrée, des cases à cocher natives et des boutons de filtre dont les textes visibles sont exactement Toutes, Actives, Terminées. Garde le code TSX court et vérifie les balises fermantes.");
   }
   return {
@@ -22,7 +23,7 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
       "Vue contrôlée fournie, ne réécris pas son JSX. Import nommé { ChecklistView, type Item, type Filter } depuis './ChecklistView'.",
       "Utilise crypto.randomUUID() natif du navigateur pour chaque nouvel id, sans bibliothèque externe. Item = {id:string, text:string, completed:boolean}. Filter = 'Toutes' | 'Actives' | 'Terminées'.",
       "Props obligatoires de ChecklistView : title (français), items (Item[] filtrés), filter (Filter), onFilter (nouveau Filter), onAdd (texte brut), onToggle et onRemove (id string).",
-      "Implémente l'état, les mutations, le rejet des espaces et le filtrage dans App. Utilise usePersistentState<Item[]>('items', []) importé par nom depuis './usePersistentState'.",
+      "Implémente l'état, les mutations, le rejet des espaces et le filtrage dans App. Importe { usePersistentState } depuis './usePersistentState'. Déclare const [items, setItems] = usePersistentState<Item[]>('items', []) et const [filter, setFilter] = usePersistentState<Filter>('filter', 'Toutes'). Le filtre doit survivre au rechargement. Passe onFilter={setFilter}.",
       "Les tests Vitest sont fournis, ne les modifie pas. Les dépendances sont prêtes. Le daemon vérifie le build et les tests."
     ].join("\n") : ["Le ticket existe déjà. Respecte TOUS les critères ci-dessous sans créer de ticket supplémentaire. Implémente directement cette application dans le projet Vite existant avec les outils de fichiers. Remplace le contenu provisoire de src/App.tsx. Importe './App.css' déjà fourni. Utilise du React standard sans styled-jsx.", ...criteria, "Déclare tous les hooks avant les calculs dérivés. Pour chaque filtre, vérifie les cas inclus et exclus. Le test Vitest est déjà fourni dans src/test/studio-startup.test.tsx. Conserve-le intact. Les dépendances sont déjà installées. Écris directement src/App.tsx avec write_code. Nul besoin de chercher package.json. Lance npm run build et npm test."].join("\n"),
     ticket: {
@@ -94,7 +95,7 @@ import { screen, fireEvent } from "@testing-library/react";
 test("liste à cocher : saisie, filtres et conservation après remontage", () => {
   localStorage.clear();
   const mount = () => render(<StrictMode><App /></StrictMode>);
-  const view = mount();
+  let view = mount();
   const add = (value: string) => {
     const field = screen.getAllByRole("textbox")[0] as HTMLInputElement;
     fireEvent.change(field, {target: {value}});
@@ -113,9 +114,14 @@ test("liste à cocher : saisie, filtres et conservation après remontage", () =>
   fireEvent.click(box);
   add("Faire les courses");
   view.unmount();
-  mount();
+  view = mount();
   expect(screen.getAllByRole("checkbox")).toHaveLength(2);
-  const filter = (name: RegExp) => fireEvent.click(screen.getByText(name));
+  const filter = (name: RegExp) => {
+    fireEvent.click(screen.getByText(name));
+    view.unmount();
+    view = mount();
+    expect(screen.getByText(name)).toHaveAttribute("aria-pressed", "true");
+  };
   filter(/^Actives/i);
   expect(screen.getByText("Faire les courses")).toBeVisible();
   expect(screen.queryByText("Lire un roman")).toBeNull();
@@ -130,8 +136,11 @@ test("liste à cocher : saisie, filtres et conservation après remontage", () =>
   const row = screen.getByText("Lire un roman").closest("li");
   expect(row).not.toBeNull();
   fireEvent.click(row!.querySelector("button")!);
+  view.unmount();
+  mount();
   expect(screen.queryByText("Lire un roman")).toBeNull();
   expect(screen.getByText("Faire les courses")).toBeVisible();
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
 });
 `;
 }
@@ -196,6 +205,10 @@ export function reviewDescription(description: string, taskId: string, outcome?:
     description,
     "Vérifications du daemon pour la tâche " + taskId,
     ...frontendAcceptance.criteria.map(c => (c.argv ?? []).join(" ") + " — code de sortie 0"),
-    "Consulter src/App.tsx et src/test/studio-startup.test.tsx. Vérifier les imports dans les fichiers réels et consigner le verdict avec l’outil de revue Kanban.",
+    ...(isChecklist(description) ? [
+      "Fichiers à examiner : src/App.tsx, src/ChecklistView.tsx, src/usePersistentState.ts, src/App.css et src/test/studio-startup.test.tsx.",
+      "Le champ de saisie est temporaire. Vérifier la persistance des tâches et du filtre après remontage, ainsi que le rejet des espaces, le changement de statut et la suppression.",
+    ] : ["Consulter src/App.tsx et src/test/studio-startup.test.tsx."]),
+    "Reviewer : vérifier les preuves sur le projet actuel. Appeler studio_review_ticket avec le ticket courant et le verdict motivé avant de répondre. Un verdict en texte seul ne modifie pas le Kanban.",
   ].join("\n");
 }
