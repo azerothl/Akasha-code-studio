@@ -59,6 +59,7 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
       "Ticket existant. Première action write_code sur src/App.tsx (simple placeholder à remplacer entièrement). Un seul fichier complet avec export default App. Importe React et tous les hooks utilisés en tête de fichier, puis './App.css' fourni. Pas de dépendance externe. Code compact. Listes typées avec id stable, résultats dérivés à chaque rendu. Pour les select natifs garde des string simples, sans cast TS dans le JSX. Labels associés. En JSX écris les compteurs {n}/{max} sans dollar parasite. Vérifie le texte rendu, aucun NaN ni undefined. Sépare les valeurs voisines. Pour les nombres conserve la saisie en string initialement vide, refuse le vide avant conversion Number au submit, accepte les décimales demandées via step='any'.",
       "Avant écriture, associe chaque exigence à un élément visible ou à une règle vérifiable. Dans une liste, affiche toutes les valeurs demandées pour chaque ligne, y compris les résultats calculés. Les agrégats globaux ne remplacent pas les calculs par ligne. Respecte les unités, seuils et arrondis. Utilise des champs natifs adaptés, rejette les chaînes vides après trim et valide les nombres avant mutation.",
       ...criteria,
+      ...(integerGroup(summary) ? ["Pour le groupe de champs entiers, step='1' et required dans un formulaire natif. Vérifie Number.isInteger(Number(v)) et v.trim() avant insertion pour chaque champ. Ne tronque pas les fractions avec parseInt."] : []),
       ...(onlyLabel(summary) ? ["Libellé exact de la case : " + onlyLabel(summary) + ". Décochée au démarrage, cochée pour restreindre les résultats, sans inversion."] : []),
       "Texte JSX : jamais de signe inférieur ou supérieur brut dans un libellé, sinon TS1003. Utilise des mots, &lt; ou &gt;. Reprends mot pour mot le libellé demandé des cases à cocher, cohérent avec le sens du filtre.",
       ...(requiresPresentNumbers(summary) ? ["Attention Number('') vaut 0. Pour les nombres obligatoires, utilise required et vérifie avant toute conversion if (champs.some(v => v.trim() === '')) return. Un champ effacé doit rester vide. Zéro explicite est distinct du vide."] : []),
@@ -349,6 +350,11 @@ export function integerRange(summary: string) {
 }
 
 // Exercise explicit add-and-list briefs without assuming a business domain.
+function integerGroup(summary: string) {
+  return /(?:formulaire|saisie)[^.]{0,100}\bet\b[^.,]{1,48}\b(?:entiers|entières)\b/iu.test(summary)
+    && !/(?:décima|fraction|prix|montant|pourcentage|euros?)/iu.test(summary);
+}
+
 function requiresPresentNumbers(summary: string) {
   return /(?:refus|rejet|interdi)[^.]{0,100}(?:absent|manquant)|(?:nombres?|valeurs?|champs?) (?:numériques? )?obligatoires?/iu.test(summary);
 }
@@ -373,12 +379,25 @@ test("ajout visible et persistant après remontage", () => {
     for (const field of scope.querySelectorAll<HTMLInputElement>("input")) {
       if (field.disabled || field.readOnly || field.type === "search") continue;
       if (field.type === "text") interact.change(field, {target:{value:"Exemple" + (++n)}});
-      if (field.type === "number") interact.change(field, {target:{value:field.min && +field.min > 2 ? field.min : "2"}});
+      if (field.type === "number") {
+        const label = Array.from(field.labels ?? [], l => l.textContent).join(" ") + " " + (field.getAttribute("aria-label") ?? "");
+        const sample = /\\b(fin|end)\\b/i.test(label) ? 3 : 2;
+        const value = Math.max(field.min ? +field.min : -Infinity, Math.min(field.max ? +field.max : Infinity, sample));
+        interact.change(field, {target:{value:String(value)}});
+      }
     }
     for (const select of scope.querySelectorAll("select")) {
       const option = Array.from(select.options).find(o => o.value && !o.disabled);
       if (option) interact.change(select,{target:{value:option.value}});
     }
+    ${integerGroup(summary) ? `
+    for (const field of scope.querySelectorAll<HTMLInputElement>('input[type=number]')) {
+      const previous = field.value;
+      interact.change(field, {target:{value:String(Number(previous) + 0.5)}});
+      interact.click(button!);
+      expect(view.container.textContent, "Une fraction ne doit pas être enregistrée dans un champ entier").not.toMatch(/Exemple[0-9]/i);
+      interact.change(field, {target:{value:previous}});
+    }` : ""}
     ${requiresPresentNumbers(summary) ? `
     const numberField = scope.querySelector<HTMLInputElement>('input[type=number]');
     if (numberField) {

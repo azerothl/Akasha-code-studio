@@ -206,3 +206,14 @@ it("binds a restrictive checkbox to its requested accessible name", () => {
   const tests = projectTests("Une case Actifs seulement pour filtrer. Conserve le filtre.");
   expect(tests.match(/name: "Actifs seulement"/g)).toHaveLength(2);
 });
+
+it("uses distinct example endpoints for numeric intervals", () => {
+  const tests = projectTests("Nom, début et fin. Liste, bouton Ajouter, localStorage.");
+  expect(tests).toContain(String.raw`/\b(fin|end)\b/i.test(label) ? 3 : 2`);
+});
+
+it("checks fractional submissions for an integer group, excluding mixed decimals", () => {
+  const request = "Formulaire Nom, A et B entiers. Liste, bouton Ajouter, localStorage.";
+  expect(projectTests(request)).toContain("Une fraction");
+  expect(projectTests(request + " Prix décimal.")).not.toContain("Une fraction");
+});
