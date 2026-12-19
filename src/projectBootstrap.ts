@@ -12,6 +12,10 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
   if (/localStorage/i.test(summary)) {
     criteria.push("Importer { usePersistentState } depuis './usePersistentState' (fichier fourni src/usePersistentState.ts). Pour chaque état persistant remplacer useState par usePersistentState<Type>('clé', valeurInitiale). Aucun effet de lecture ou écriture dans App.tsx. Vérifier le remontage sous StrictMode.");
   }
+  const range = integerRange(summary);
+  if (range && !isChecklist(summary) && !isBudgetLedger(summary)) {
+    criteria.push(`Saisie entière : utilise un form onSubmit avec preventDefault, bouton type="submit", label associé et input type="number" min={${range.min}} max={${range.max}} step={1}. Garde la saisie brute en string avec useState. Avant toute mutation, rejette le vide si requis, puis convertis par Number, vérifie Number.isSafeInteger et les deux bornes. Jamais parseInt ni arrondi. Le test vérifie les contraintes HTML et les valeurs invalides. Autres boutons type="button".`);
+  }
   if (isBudgetLedger(summary)) {
     criteria.push("Vue contrôlée fournie src/EntryForm.tsx. Importe { LedgerView, type Entry, type Operation } depuis './EntryForm'. Entry = {label:string, cents:number, type:'Revenu'|'Dépense', category:string}. Operation = Entry & {id:string}. TOUT en centimes entiers, aucune conversion dans App. LedgerView gère la saisie et le formatage.");
     criteria.push("Rends uniquement LedgerView avec ces props obligatoires : categories (['Salaire','Courses','Loisirs']), items (Operation[] filtrées par catégorie), filter (string, initial Toutes), onFilter (setter), onAdd (Entry brute à valider, rejette espaces et cents <= 0, ajoute id crypto.randomUUID()), onRemove (id string), income, expenses, balance (trois nombres en centimes calculés AVANT filtrage sur toutes les opérations par type). Utilise usePersistentState<Operation[]> et usePersistentState<string>. Aucun autre composant ni fichier.");
@@ -30,7 +34,7 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
       "Implémente l'état, les mutations, le rejet des espaces et le filtrage dans App. Importe { usePersistentState } depuis './usePersistentState'. Déclare const [items, setItems] = usePersistentState<Item[]>('items', []) et const [filter, setFilter] = usePersistentState<Filter>('filter', 'Toutes'). Le filtre doit survivre au rechargement. Passe onFilter={setFilter}.",
       "Les tests Vitest sont fournis, ne les modifie pas. Les dépendances sont prêtes. Le daemon vérifie le build et les tests."
     ].join("\n") : [
-      "Ticket existant. Première action write_code sur src/App.tsx (simple placeholder à remplacer entièrement). Un seul fichier complet avec export default App. Importe React et tous les hooks utilisés en tête de fichier, puis './App.css' fourni. Pas de dépendance externe. Préfère un composant court et des calculs dérivés simples après les hooks.",
+      "Ticket existant. Première action write_code sur src/App.tsx (simple placeholder à remplacer entièrement). Un seul fichier complet avec export default App. Importe React et tous les hooks utilisés en tête de fichier, puis './App.css' fourni. Pas de dépendance externe. Préfère un composant court. Si un historique est demandé, conserve les données brutes dans un seul tableau typé, dérive les résultats et les conditions de blocage après les hooks à chaque rendu, sans dupliquer l’état. Utilise des contrôles React avec labels associés et des listes HTML sémantiques.",
       ...criteria,
       "Dépendances installées. Garde src/test/studio-startup.test.tsx intact. Lance npm run build et npm test.",
     ].join("\n"),
@@ -154,7 +158,10 @@ test("budget : saisie, totaux globaux, filtre persistant et suppression", () => 
 
 export function projectTests(summary: string) {
   if (isBudgetLedger(summary)) return startupTest + ledgerTests;
-  if (!isChecklist(summary)) return startupTest;
+  if (!isChecklist(summary)) {
+    const range = integerRange(summary);
+    return range ? startupTest + numericChecks(range) : startupTest;
+  }
   return startupTest + `
 import { screen, fireEvent } from "@testing-library/react";
 
@@ -293,4 +300,45 @@ export async function versionedBrief(message: string, app?: string) {
     "Première opération write_code path=src/App.tsx expected_version=" + version,
     "Ce fichier existe. Écris tout le module en un appel, imports, types, export default function App et JSX complet. Pas de fragments. Cette version ne vaut que pour la première écriture. Si le fichier change, relis-le avant correction.",
   ].join("\n");
+}
+// Only infer a numeric contract for an unambiguous, explicitly integral interval.
+export function integerRange(summary: string) {
+  const ranges = [...summary.matchAll(/\b(?:de|entre|from|between)\s+(-?\d+)\s+(?:à|et|to|and)\s+(-?\d+)\b(?![.,]\d)/gi)];
+  if (!/\b(?:saisir|saisie|entrer|input|enter)\b/i.test(summary)) return;
+  if (ranges.length !== 1 || !/\b(?:entiers?|entières?|integers?|whole numbers?)\b/i.test(summary)) return;
+  const min = Number(ranges[0][1]), max = Number(ranges[0][2]);
+  if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min >= max) return;
+  return { min, max };
+}
+
+function numericChecks({min, max}: {min: number; max: number}) {
+  return `
+import { fireEvent, within } from "@testing-library/react";
+
+test("un champ entier borné refuse les entrées invalides sans créer de ligne", () => {
+  localStorage.clear();
+  const view = render(<StrictMode><App /></StrictMode>);
+  const inputs = view.container.querySelectorAll<HTMLInputElement>('input[type="number"][min="${min}"][max="${max}"]');
+  expect(inputs.length).toBeGreaterThan(0);
+  for (const field of inputs) {
+    expect(field.step || "1").toBe("1");
+    const form = field.closest("form");
+    expect(form).not.toBeNull();
+    const submit = within(form!).getAllByRole("button").find(b => (b as HTMLButtonElement).type === "submit");
+    expect(submit).toBeDefined();
+    for (const value of ["${min - 1}", "${max + 1}", "${min + 0.5}"]) {
+      const count = () => view.container.querySelectorAll("li, tbody tr").length;
+      const before = count();
+      fireEvent.change(field, {target: {value}});
+      if (field.value === value) {
+        expect(field.checkValidity()).toBe(false);
+        fireEvent.click(submit!);
+        expect(count()).toBe(before);
+        expect(view.container.textContent).not.toContain("NaN");
+      }
+    }
+  }
+  view.unmount();
+});
+`;
 }

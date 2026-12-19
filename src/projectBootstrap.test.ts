@@ -105,3 +105,15 @@ it("attaches a fresh write version only for the initial scaffold", async () => {
   expect(first).toMatch(/expected_version=[a-f0-9]{64}/);
   expect(first.split("expected_version=")[1]).not.toEqual((await versionedBrief("build",source+" ")).split("expected_version=")[1]);
 });
+
+import {integerRange} from "./projectBootstrap";
+it("validates explicit integer intervals independently of the domain", () => {
+  const request = "Saisir une quantité entière de 2 à 40 unités sans serveur";
+  expect(integerRange(request)).toEqual({min:2,max:40});
+  expect(projectTests(request)).toContain('min="2"');
+  expect(localFrontendBrief(request,"vite_react_ts","build",false)?.message).toContain("Number.isSafeInteger");
+  expect(integerRange("Enter integers between -5 and 15")).toEqual({min:-5,max:15});
+  expect(integerRange("Saisir des entiers de 1 à 3 et de 5 à 8")).toBeUndefined();
+  expect(integerRange("Saisir de 1 à 8 kg")).toBeUndefined();
+  expect(integerRange("Saisir des entiers de 1 à 8,5")).toBeUndefined();
+});
