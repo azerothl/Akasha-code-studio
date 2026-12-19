@@ -56,9 +56,10 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
       "Implémente l'état, les mutations, le rejet des espaces et le filtrage dans App. Importe { usePersistentState } depuis './usePersistentState'. Déclare const [items, setItems] = usePersistentState<Item[]>('items', []) et const [filter, setFilter] = usePersistentState<Filter>('filter', 'Toutes'). Le filtre doit survivre au rechargement. Passe onFilter={setFilter}.",
       "Les tests Vitest sont fournis, ne les modifie pas. Les dépendances sont prêtes. Le daemon vérifie le build et les tests."
     ].join("\n") : [
-      "Ticket existant. Première action write_code sur src/App.tsx (simple placeholder à remplacer entièrement). Un seul fichier complet avec export default App. Importe React et tous les hooks utilisés en tête de fichier, puis './App.css' fourni. Pas de dépendance externe. Code compact. Listes typées avec id stable, résultats dérivés à chaque rendu. Pour les select natifs garde des string simples, sans cast TS dans le JSX. Labels associés.",
+      "Ticket existant. Première action write_code sur src/App.tsx (simple placeholder à remplacer entièrement). Un seul fichier complet avec export default App. Importe React et tous les hooks utilisés en tête de fichier, puis './App.css' fourni. Pas de dépendance externe. Code compact. Listes typées avec id stable, résultats dérivés à chaque rendu. Pour les select natifs garde des string simples, sans cast TS dans le JSX. Labels associés. En JSX écris les compteurs {n}/{max} sans dollar parasite. Vérifie le texte rendu, aucun NaN ni undefined. Sépare les valeurs voisines. Pour les nombres conserve la saisie en string initialement vide, refuse le vide avant conversion Number au submit, accepte les décimales demandées via step='any'.",
       "Avant écriture, associe chaque exigence à un élément visible ou à une règle vérifiable. Dans une liste, affiche toutes les valeurs demandées pour chaque ligne, y compris les résultats calculés. Les agrégats globaux ne remplacent pas les calculs par ligne. Respecte les unités, seuils et arrondis. Utilise des champs natifs adaptés, rejette les chaînes vides après trim et valide les nombres avant mutation.",
       ...criteria,
+      ...(requiresPresentNumbers(summary) ? ["Attention Number('') vaut 0. Pour les nombres obligatoires, utilise required et vérifie avant toute conversion if (champs.some(v => v.trim() === '')) return. Un champ effacé doit rester vide. Zéro explicite est distinct du vide."] : []),
       "Dépendances installées. Garde src/test/studio-startup.test.tsx intact. Lance npm run build et npm test.",
     ].join("\n"),
     ticket: {
@@ -107,9 +108,15 @@ import { render } from "@testing-library/react";
 import { expect, test } from "vitest";
 import App from "../App";
 
+function checkDisplay(root: HTMLElement) {
+  // A stray template marker in a JSX fraction renders as a dollar.
+  expect(root.textContent).not.toMatch(/\\d\\s*\\/\\s*\\$\\s*\\d|\\b(?:NaN|undefined|Infinity)\\b|\\$\\{[^}]+\\}/);
+}
+
 test("affiche une interface après démarrage et remontage sous StrictMode", () => {
   for (let pass = 0; pass < 2; pass++) {
     const view = render(<StrictMode><App /></StrictMode>);
+    checkDisplay(view.container);
     expect(view.container.firstElementChild).not.toBeNull();
     expect(view.container).not.toHaveTextContent("Application en préparation");
     view.unmount();
@@ -183,7 +190,7 @@ export function projectTests(summary: string) {
   if (isBudgetLedger(summary)) return startupTest + ledgerTests;
   if (!isChecklist(summary)) {
     const range = integerRange(summary);
-    const tests = startupTest + (requiresCheckbox(summary) ? checkboxChecks(summary) : "") + (visibleZero(summary) ? emptyStateChecks : "") + (requiresLineProduct(summary) ? lineProductChecks : "");
+    const tests = startupTest + interactionChecks(summary) + (requiresCheckbox(summary) ? checkboxChecks(summary) : "") + (visibleZero(summary) ? emptyStateChecks : "") + (requiresLineProduct(summary) ? lineProductChecks : "");
     if (range) return tests + numericChecks(range);
     return positiveIntegerInput(summary) ? tests + numericChecks({ min: 1 }) : tests;
   }
@@ -290,6 +297,8 @@ ul { padding: 0; list-style: none }
 li { padding: .65rem 0; border-bottom: 1px solid #e1e7ee }
 li button { margin-left: auto }
 .ledger-totals {display:flex; flex-wrap:wrap; gap:.75rem; margin-bottom:1.25rem}
+:where(div, article, section, li) > span + :where(span,button) { margin-inline-start:.6rem }
+:where(div, article, section, li) > span { overflow-wrap:anywhere }
 .ledger-totals p {flex:1; padding:.75rem; margin:0; border-radius:.6rem; background:#edf3fa}
 .ledger-totals strong {display:block; white-space:nowrap}
 li.completed label, li.completed span { text-decoration: line-through; color: #546478 }
@@ -310,6 +319,7 @@ export function reviewDescription(description: string, taskId: string, outcome?:
       "Fichiers à examiner : src/App.tsx, src/ChecklistView.tsx, src/usePersistentState.ts, src/App.css et src/test/studio-startup.test.tsx.",
       "Le champ de saisie est temporaire. Vérifier la persistance des tâches et du filtre après remontage, ainsi que le rejet des espaces, le changement de statut et la suppression.",
     ] : isBudgetLedger(description) ? ["Consulter src/EntryForm.tsx, src/App.tsx, src/usePersistentState.ts et src/test/studio-startup.test.tsx. Le test vérifie les totaux, le filtre et la suppression après remontage."] : reviewChecklist(description)),
+    "Utilise les codes de sortie ci-dessus pour le build et les tests. Un label associé par htmlFor et id ou englobant suffit sans aria-label. Vérifie les scénarios non testés dans le code. Motive chaque demande de changement par un écart concret au besoin. Réponds en JSON compact, sans blocs de code ni retours ligne dans les chaînes.",
     "Reviewer : vérifier les preuves sur le projet actuel. Appeler studio_review_ticket avec le ticket courant et le verdict motivé avant de répondre. Un verdict en texte seul ne modifie pas le Kanban.",
   ].join("\n");
 }
@@ -334,6 +344,59 @@ export function integerRange(summary: string) {
   const min = Number(ranges[0][1]), max = Number(ranges[0][2]);
   if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min >= max) return;
   return { min, max };
+}
+
+// Exercise explicit add-and-list briefs without assuming a business domain.
+function requiresPresentNumbers(summary: string) {
+  return /(?:refus|rejet|interdi)[^.]{0,100}(?:absent|manquant)|(?:nombres?|valeurs?|champs?) (?:numériques? )?obligatoires?/iu.test(summary);
+}
+
+function interactionChecks(summary: string) {
+  const action = summary.match(/bouton\s+["«]?(Ajouter|Inscrire|Créer|Enregistrer)\b/iu)?.[1];
+  if (!action || !/localStorage/i.test(summary) || !/\b(?:nom|titre|désignation|libellé|variété|étape|référence)(?!\p{L})/iu.test(summary)
+    || !/list|chaque|par ligne|tableau/i.test(summary)) return "";
+  return `
+import { fireEvent as interact } from "@testing-library/react";
+
+test("ajout visible et persistant après remontage", () => {
+  localStorage.clear();
+  const mount = () => render(<StrictMode><App /></StrictMode>);
+  const view = mount();
+  try {
+    const button = Array.from(view.container.querySelectorAll("button"))
+      .find(b => b.textContent?.trim().toLowerCase() === "${action.toLowerCase()}");
+    expect(button).toBeDefined();
+    const scope = button!.form ?? view.container;
+    let n = 0;
+    for (const field of scope.querySelectorAll<HTMLInputElement>("input")) {
+      if (field.disabled || field.readOnly || field.type === "search") continue;
+      if (field.type === "text") interact.change(field, {target:{value:"Exemple" + (++n)}});
+      if (field.type === "number") interact.change(field, {target:{value:field.min && +field.min > 2 ? field.min : "2"}});
+    }
+    for (const select of scope.querySelectorAll("select")) {
+      const option = Array.from(select.options).find(o => o.value && !o.disabled);
+      if (option) interact.change(select,{target:{value:option.value}});
+    }
+    ${requiresPresentNumbers(summary) ? `
+    const numberField = scope.querySelector<HTMLInputElement>('input[type=number]');
+    if (numberField) {
+      const previous = numberField.value;
+      interact.change(numberField, {target:{value:""}});
+      interact.click(button!);
+      expect(view.container.textContent, "Un nombre obligatoire vide doit bloquer l’ajout avant conversion en zéro").not.toMatch(/Exemple[0-9]/i);
+      interact.change(numberField, {target:{value:previous}});
+    }` : ""}
+    interact.click(button!);
+    expect(view.container.textContent).toMatch(/Exemple[0-9]/i);
+    checkDisplay(view.container);
+    view.unmount();
+    const next = mount();
+    expect(next.container.textContent).toMatch(/Exemple[0-9]/i);
+    checkDisplay(next.container);
+    next.unmount();
+  } finally { localStorage.clear(); }
+});
+`;
 }
 
 function requiresCheckbox(summary: string) {

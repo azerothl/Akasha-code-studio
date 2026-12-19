@@ -94,7 +94,7 @@ it("checks budget calculations, filtered deletion and storage only for matching 
   const brief = localFrontendBrief(request,"vite_react_ts","build",false)!;
   expect(brief.message).toContain("LedgerView");
   expect(projectTests(request)).toContain("170.95");
-  expect(projectTests(request.replace("Courses","Logement"))).toBe(startupTest);
+  expect(projectTests(request.replace("Courses","Logement"))).not.toContain("170.95");
 });
 
 import {versionedBrief} from "./projectBootstrap";
@@ -183,4 +183,17 @@ it("isolates per-line calculations from independent aggregate requirements", () 
 it("remounts the checked filter only when persistence is requested", () => {
   expect(projectTests("Une case Actif. Conserve le filtre.")).toContain("again.checked");
   expect(projectTests("Une case Actif")).not.toContain("again.checked");
+});
+
+it("checks rendered output and persisted additions in explicit named lists", () => {
+  expect(startupTest).toContain("checkDisplay(view.container)");
+  expect(projectTests("Nom, bouton Ajouter, liste via localStorage")).toContain("checkDisplay(next.container)");
+  expect(projectTests("Nom, bouton Ajouter, liste temporaire")).toBe(startupTest);
+});
+
+it("distinguishes missing numbers and explicit zero", () => {
+  const request = "Nom, bouton Ajouter, liste via localStorage. Refuse les valeurs absentes.";
+  expect(projectTests(request)).toContain("avant conversion en zéro");
+  expect(localFrontendBrief(request,"vite_react_ts","build",false)?.message).toContain("Number('') vaut 0");
+  expect(projectTests(request.replace("Refuse","Autorise"))).not.toContain("avant conversion en zéro");
 });
