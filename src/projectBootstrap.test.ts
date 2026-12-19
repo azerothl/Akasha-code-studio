@@ -197,3 +197,7 @@ it("distinguishes missing numbers and explicit zero", () => {
   expect(localFrontendBrief(request,"vite_react_ts","build",false)?.message).toContain("Number('') vaut 0");
   expect(projectTests(request.replace("Refuse","Autorise"))).not.toContain("avant conversion en zéro");
 });
+
+it("reminds the generator to escape JSX comparisons", () => {
+  expect(localFrontendBrief("Catalogue sans serveur", "vite_react_ts", "build", false)?.message).toContain("&lt;");
+});
