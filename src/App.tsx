@@ -1,3 +1,4 @@
+import { persistentStateHook, projectTests, frontendAcceptance, frontendIssues, localFrontendBrief, planningInstructions } from "./projectBootstrap";
 import { StudioPreviewPane } from "./studioPreviewPane";
 import { StudioComposer, defaultExecution } from "./studioComposer";
 import { parseStudioAction } from "./studioActions";
@@ -330,6 +331,7 @@ export default function App() {
     projectId: string;
     name: string;
     message: string;
+    brief?: ReturnType<typeof localFrontendBrief>;
     model?: { provider: string; model: string };
     codeMode: StudioCodeMode;
     ticketEnforcementMode: "off" | "soft" | "strict";
@@ -760,11 +762,25 @@ export default function App() {
     setPendingProjectBootstrap(null);
     void (async () => {
       try {
+        if (request.brief) {
+          const files = await api.listFiles(request.projectId);
+          if (/localStorage/i.test(request.brief.ticket.description) && !files.includes("src/usePersistentState.ts")) {
+            await api.writeRawFile(request.projectId, "src/usePersistentState.ts", persistentStateHook);
+          }
+          const path = "src/test/studio-startup.test.tsx";
+          if (files.includes("src/App.tsx") && !files.includes(path)) {
+            await api.writeRawFile(request.projectId, path, projectTests(request.brief.ticket.description));
+          }
+        }
+        const ticket = request.brief
+          ? await api.createStudioTicket(request.projectId, request.brief.ticket)
+          : undefined;
         const { task_id, studio_ticket_id } = await api.sendMessage({
-          message: request.message,
+          message: request.brief?.message ?? [request.message, planningInstructions].join("\n\n"),
+          ...(ticket ? { studio_ticket_id: ticket.id, studio_acceptance_criteria: frontendAcceptance } : {}),
           ...(request.model ? { studio_model: request.model } : {}),
           studio_project_id: request.projectId,
-          studio_assigned_agent: "studio_project_manager",
+          studio_assigned_agent: ticket?.assigned_agent ?? "studio_project_manager",
           studio_code_mode: request.codeMode,
           studio_ticket_enforcement_mode: request.ticketEnforcementMode,
         });
@@ -791,8 +807,54 @@ export default function App() {
         setChat([firstMessage]);
         const controller = new AbortController();
         pollTaskAbortRef.current = controller;
-        void pollTask(task_id, controller.signal, request.projectId);
-        setStatus(`Projet « ${request.name} » créé — première tâche lancée, Kanban en préparation`);
+        setStatus("Première tâche lancée");
+        await pollTask(task_id, controller.signal, request.projectId);
+        if (!request.brief) return;
+        const active = () => !controller.signal.aborted && selectedIdRef.current === request.projectId
+          && pollTaskAbortRef.current === controller && !editorDirtyRef.current;
+        try {
+          let current = task_id;
+          for (let attempt = 0; attempt <= 1 && active(); attempt++) {
+            const result = await api.getTask(current, controller.signal);
+            if (result.status !== "completed" || !active()) return;
+            const source = await api.readRawFile(request.projectId, "src/App.tsx");
+            if (!source.content || !active()) return;
+            const styles = [...source.content.matchAll(/import\s+["']\.\/([\w./-]+\.css)["']/g)];
+            const css = await Promise.all(styles.map(async ([, path]) =>
+              (await api.readRawFile(request.projectId, "src/" + path)).content ?? ""));
+            const issues = frontendIssues(request.brief.ticket.description, source.content, css.join("\\n"));
+            if (!active()) return;
+            if (!active()) return;
+            if (!issues.length) {
+              setStatus("Contrôle statique terminé. Parcours à vérifier dans l’aperçu.");
+              return;
+            }
+            if (attempt === 1) {
+              setError("Contrôle après correction à vérifier : " + issues.join(" "));
+              return;
+            }
+            const correction = ["Délègue à studio_frontend la correction des fichiers concernés. Transmets tous les diagnostics suivants. Relis les fichiers avant modification, sans supprimer les tests.", ...issues,
+              "Résumé à respecter : " + request.brief.ticket.description, "Vérifie les tests et le build."].join("\\n");
+            setStatus("Vérification : correction automatique en cours…");
+            const repair = await api.sendMessage({
+              message: correction,
+              studio_acceptance_criteria: frontendAcceptance,
+              studio_project_id: request.projectId,
+              studio_assigned_agent: "studio_frontend",
+              studio_code_mode: request.codeMode,
+              studio_ticket_enforcement_mode: request.ticketEnforcementMode,
+              ...(request.model ? { studio_model: request.model } : {}),
+            });
+            current = repair.task_id;
+            if (!active()) return;
+            saveActiveTask(request.projectId, current);
+            setChat(rows => [...rows, { role: "assistant", text: "Correction automatique demandée\\n" + correction,
+              studio_ticket_id: repair.studio_ticket_id ?? undefined }]);
+            await pollTask(current, controller.signal, request.projectId);
+          }
+        } catch (error) {
+          if (active()) setError("Contrôle de génération interrompu : " + String(error));
+        }
       } catch (error) {
         if (selectedIdRef.current !== request.projectId) return;
         setError(`Projet créé, mais la première demande n’a pas pu démarrer : ${String(error)}`);
@@ -1015,13 +1077,11 @@ export default function App() {
       setModalCreateOpen(false);
       setStatus(`Projet « ${name} » créé — démarrage de la première demande…`);
 
-      // Send the user's actual project request through the normal Code Studio
-      // path. The daemon links it to the root Kanban ticket and seeds the
-      // initial backlog before dispatching implementation work.
-      // The stack is persisted with project metadata and injected by the daemon
-      // once. Keep the first user request focused on the product summary.
+      // Keep the original brief in chat, separate from execution instructions.
       const message = buildInitialProjectRequest(name, summary);
       setPendingProjectBootstrap({
+        brief: localFrontendBrief(summary, newStackPresetId, codeMode,
+          newStackAddons.backend.length > 0 || newStackAddons.data.length > 0),
         projectId: p.id,
         name,
         message,

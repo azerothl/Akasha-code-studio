@@ -1,0 +1,32 @@
+import {it, expect} from "vitest";
+import {localFrontendBrief} from "./projectBootstrap";
+
+it("scopes direct delivery to local UI work and retains the original brief", () => {
+  const summary = "Carnet hors ligne avec localStorage";
+  const brief = localFrontendBrief(summary,"vite_react_ts","build",false)!;
+  expect(brief.ticket.description).toBe(summary);
+  expect(brief.message).toContain("StrictMode");
+  expect(brief.message).toContain("styles");
+  expect(localFrontendBrief(summary,"vite_react_ts","plan",false)).toBeUndefined();
+  expect(localFrontendBrief(summary,"vite_react_ts","build",true)).toBeUndefined();
+  expect(localFrontendBrief(summary,"custom","build",false)).toBeUndefined();
+  expect(localFrontendBrief(summary+" et API","vite_react_ts","build",false)).toBeUndefined();
+  expect(localFrontendBrief("","vite_react_ts","build",false)).toBeUndefined();
+});
+import {frontendIssues} from "./projectBootstrap";
+
+it("flags mount-time overwrites, missing labels and empty styling", () => {
+  const brief = "localStorage. Filtres Ouverts, Fermés.";
+  const broken = "useState<Item[]>([]); useEffect(() => { const a = localStorage.getItem('data') }, []); useEffect(() => { localStorage.setItem('data', data) }, [data])";
+  expect(frontendIssues(brief, broken, "/* empty */")).toHaveLength(3);
+  const eventOnly = broken.replace("useEffect(() => { localStorage.setItem", "const save = () => { localStorage.setItem").replace("}, [data])", "}");
+  expect(frontendIssues("localStorage", eventOnly, "main {display: grid}")).toEqual([]);
+  const fixed = "useState(() => JSON.parse(localStorage.getItem('data') || '[]')); // Ouverts Fermés";
+  expect(frontendIssues(brief, fixed, "main {display: grid}")).toEqual([]);
+});
+import {projectTests, startupTest} from "./projectBootstrap";
+
+it("only adds checklist assertions for the matching requested behavior", () => {
+  expect(projectTests("Notes locales")).toBe(startupTest);
+  expect(projectTests("Tâches par Entrée, sans vides, coche, localStorage et filtres Toutes Actives Terminées")).toContain("toBeChecked");
+});
