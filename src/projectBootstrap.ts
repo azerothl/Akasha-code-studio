@@ -12,6 +12,9 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
   if (/localStorage/i.test(summary)) {
     criteria.push("Importer { usePersistentState } depuis './usePersistentState' (déjà fourni). Pour chaque état persistant remplacer useState par usePersistentState<Type>('clé', valeurInitiale). Aucun effet de lecture ou écriture dans App.tsx. Vérifier le remontage sous StrictMode.");
   }
+  if (isChecklist(summary)) {
+    criteria.push("Utilise un formulaire avec onSubmit pour Entrée, des cases à cocher natives et des boutons de filtre dont les textes visibles sont exactement Toutes, Actives, Terminées. Garde le code TSX court et vérifie les balises fermantes.");
+  }
   return {
     message: ["Le ticket existe déjà. Respecte TOUS les critères ci-dessous sans créer de ticket supplémentaire. Implémente directement cette application dans le projet Vite existant avec les outils de fichiers. Remplace le contenu provisoire de src/App.tsx. Importe './App.css' déjà fourni. Utilise du React standard sans styled-jsx.", ...criteria, "Déclare tous les hooks avant les calculs dérivés. Pour chaque filtre, vérifie les cas inclus et exclus. Le test Vitest est déjà fourni dans src/test/studio-startup.test.tsx. Conserve-le intact. Les dépendances sont déjà installées. Écris directement src/App.tsx avec write_code. Nul besoin de chercher package.json. Lance npm run build et npm test."].join("\n"),
     ticket: {
@@ -70,9 +73,13 @@ test("affiche une interface après démarrage et remontage sous StrictMode", () 
 });
 `;
 
-export function projectTests(summary: string) {
+function isChecklist(summary: string) {
   const checklist = [/todo|tâches/i, /entrée/i, /vides?/i, /coch/i, /localStorage/i, /filtres/i, /toutes/i, /actives/i, /terminées/i];
-  if (!checklist.every(pattern => pattern.test(summary))) return startupTest;
+  return checklist.every(pattern => pattern.test(summary));
+}
+
+export function projectTests(summary: string) {
+  if (!isChecklist(summary)) return startupTest;
   return startupTest + `
 import { screen, fireEvent } from "@testing-library/react";
 
@@ -83,8 +90,13 @@ test("liste à cocher : saisie, filtres et conservation après remontage", () =>
   const add = (value: string) => {
     const field = screen.getAllByRole("textbox")[0] as HTMLInputElement;
     fireEvent.change(field, {target: {value}});
-    const submit = fireEvent.keyDown(field, {key:"Enter", code:"Enter"});
-    if (submit && field.form && field.value === value) fireEvent.submit(field.form);
+    const enter = {key:"Enter", code:"Enter", keyCode:13};
+    const proceed = fireEvent.keyDown(field, enter);
+    if (proceed && field.value === value) {
+      const submit = fireEvent.keyPress(field, {...enter, charCode:13});
+      if (submit && field.form && field.value === value) fireEvent.submit(field.form);
+    }
+    fireEvent.keyUp(field, enter);
   };
   add("   ");
   expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
