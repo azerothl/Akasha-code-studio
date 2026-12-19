@@ -201,3 +201,8 @@ it("distinguishes missing numbers and explicit zero", () => {
 it("reminds the generator to escape JSX comparisons", () => {
   expect(localFrontendBrief("Catalogue sans serveur", "vite_react_ts", "build", false)?.message).toContain("&lt;");
 });
+
+it("binds a restrictive checkbox to its requested accessible name", () => {
+  const tests = projectTests("Une case Actifs seulement pour filtrer. Conserve le filtre.");
+  expect(tests.match(/name: "Actifs seulement"/g)).toHaveLength(2);
+});

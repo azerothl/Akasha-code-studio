@@ -59,6 +59,7 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
       "Ticket existant. Première action write_code sur src/App.tsx (simple placeholder à remplacer entièrement). Un seul fichier complet avec export default App. Importe React et tous les hooks utilisés en tête de fichier, puis './App.css' fourni. Pas de dépendance externe. Code compact. Listes typées avec id stable, résultats dérivés à chaque rendu. Pour les select natifs garde des string simples, sans cast TS dans le JSX. Labels associés. En JSX écris les compteurs {n}/{max} sans dollar parasite. Vérifie le texte rendu, aucun NaN ni undefined. Sépare les valeurs voisines. Pour les nombres conserve la saisie en string initialement vide, refuse le vide avant conversion Number au submit, accepte les décimales demandées via step='any'.",
       "Avant écriture, associe chaque exigence à un élément visible ou à une règle vérifiable. Dans une liste, affiche toutes les valeurs demandées pour chaque ligne, y compris les résultats calculés. Les agrégats globaux ne remplacent pas les calculs par ligne. Respecte les unités, seuils et arrondis. Utilise des champs natifs adaptés, rejette les chaînes vides après trim et valide les nombres avant mutation.",
       ...criteria,
+      ...(onlyLabel(summary) ? ["Libellé exact de la case : " + onlyLabel(summary) + ". Décochée au démarrage, cochée pour restreindre les résultats, sans inversion."] : []),
       "Texte JSX : jamais de signe inférieur ou supérieur brut dans un libellé, sinon TS1003. Utilise des mots, &lt; ou &gt;. Reprends mot pour mot le libellé demandé des cases à cocher, cohérent avec le sens du filtre.",
       ...(requiresPresentNumbers(summary) ? ["Attention Number('') vaut 0. Pour les nombres obligatoires, utilise required et vérifie avant toute conversion if (champs.some(v => v.trim() === '')) return. Un champ effacé doit rester vide. Zéro explicite est distinct du vide."] : []),
       "Dépendances installées. Garde src/test/studio-startup.test.tsx intact. Lance npm run build et npm test.",
@@ -405,12 +406,17 @@ function requiresCheckbox(summary: string) {
     && !/\b(?:sans|pas de|no) (?:case|checkbox)\b/i.test(summary);
 }
 
+function onlyLabel(summary: string) {
+  return summary.match(/\b(?:une case(?: à cocher)?|checkbox)\s+["«]?([\p{L}\p{M} -]{1,48}?\s+(?:seulement|uniquement|only))\b/iu)?.[1];
+}
+
 function checkboxChecks(summary: string) {
+  const label = onlyLabel(summary);
   const persist = /(?:persist|conserv|sauvegard|restore|remember)[^.]{0,80}(?:filtre|filter|checkbox|case à cocher)/iu.test(summary);
   const remount = persist ? `
   view.unmount();
   const restored = render(<StrictMode><App /></StrictMode>);
-  const again = restored.getAllByRole("checkbox", { name: /\\S/ })[boxes.indexOf(box)] as HTMLInputElement;
+  const again = restored.getAllByRole("checkbox", { name: ${label ? JSON.stringify(label) : "/\\S/"} })[boxes.indexOf(box)] as HTMLInputElement;
   expect(again.checked).toBe(!before);
   act(() => again.click());
   expect(again.checked).toBe(before);
@@ -421,7 +427,7 @@ function checkboxChecks(summary: string) {
   return String.raw`
 test("une case demandée est interactive et accessible", () => {
   const view = render(<StrictMode><App /></StrictMode>);
-  const boxes = view.getAllByRole("checkbox", { name: /\S/ });
+  const boxes = view.getAllByRole("checkbox", { name: ${label ? JSON.stringify(label) : "/\\S/"} });
   const box = boxes.find(b => b instanceof HTMLInputElement && !b.disabled) as HTMLInputElement;
   expect(box).toBeDefined();
   const before = box.checked;
