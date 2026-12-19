@@ -2,8 +2,12 @@ import type { StudioCodeMode } from "./api";
 
 export function localFrontendBrief(summary: string, preset: string, mode: StudioCodeMode, hasServices: boolean) {
   if (preset !== "vite_react_ts" || mode === "plan" || hasServices || summary.length > 600) return;
-  if (!/\b(localStorage|hors ligne|sans serveur|offline|sans backend)\b/i.test(summary)) return;
-  if (/\b(api|backend|serveur|server|database|authentification|synchronisation|cloud|multiutilisateur|supabase|firebase)\b/i.test(summary.replace(/sans (serveur|backend)( externe)?/gi, ""))) return;
+  // JS word boundaries split accented words. Match only whole Unicode terms,
+  // including when removing explicit exclusions from a local-only brief.
+  const text = summary.normalize("NFC");
+  if (!/(?<![\p{L}\p{M}\p{N}_])(?:localStorage|hors ligne|sans serveur|offline|sans backend)(?![\p{L}\p{M}\p{N}_])/iu.test(text)) return;
+  const scope = text.replace(/(?<![\p{L}\p{M}\p{N}_])sans (?:serveur|backend)(?: externe)?(?![\p{L}\p{M}\p{N}_])/giu, "");
+  if (/(?<![\p{L}\p{M}\p{N}_])(?:api|backend|serveur|server|database|authentification|synchronisation|cloud|multiutilisateur|supabase|firebase)(?![\p{L}\p{M}\p{N}_])/iu.test(scope)) return;
   const criteria = [
     summary,
     "Interface responsive et lisible avec styles réels, états visuels distincts et contrôles accessibles.",
@@ -13,6 +17,15 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
     criteria.push("Importer { usePersistentState } depuis './usePersistentState' (fichier fourni src/usePersistentState.ts). Pour chaque état persistant remplacer useState par usePersistentState<Type>('clé', valeurInitiale). Aucun effet de lecture ou écriture dans App.tsx. Vérifier le remontage sous StrictMode.");
   }
   const range = integerRange(summary);
+  if (/(?:^|\s)(?:tri(?:er|é(?:e)?s?|s?)|sort(?:ed|ing)?|ordonn(?:er|é(?:e)?s?))(?=\s|[.,;]|$)/iu.test(text)) {
+    criteria.push("Tri demandé : construis la liste affichée par filtrage puis tri d’une copie selon la clé demandée, même sans filtre actif. Affiche cette liste triée. Vérifie deux ajouts dans l’ordre inverse et la suppression par id stable. Si un total visible est demandé, calcule-le sur cette même liste.");
+  }
+  if (/(historique|archiv|history)/i.test(summary) && !isChecklist(summary)) {
+    criteria.push("Pour une archive groupée, garde un enregistrement par action dans un tableau de groupes {id, items: copie des lignes} sans aplatir ni remplacer les détails par un total. Rendu imbriqué : affiche chaque groupe et dans celui-ci CHAQUE ligne avec ses champs d’origine. Calcule les cumuls sur toutes les lignes. Interdis les groupes vides.");
+  }
+  if (!range && positiveIntegerInput(summary) && !isChecklist(summary) && !isBudgetLedger(summary)) {
+    criteria.push('Pour la saisie entière positive, form onSubmit avec bouton type="submit", input type="number" min={1} step={1} required. Avant mutation : Number puis Number.isSafeInteger et > 0. Ne tronque jamais via parseInt. Les champs décimaux restent distincts avec leur propre step.');
+  }
   if (range && !isChecklist(summary) && !isBudgetLedger(summary)) {
     criteria.push(`Saisie entière : utilise un form onSubmit avec preventDefault, bouton type="submit", label associé et input type="number" min={${range.min}} max={${range.max}} step={1}. Garde la saisie brute en string avec useState. Avant toute mutation, rejette le vide si requis, puis convertis par Number, vérifie Number.isSafeInteger et les deux bornes. Jamais parseInt ni arrondi. Le test vérifie les contraintes HTML et les valeurs invalides. Autres boutons type="button".`);
   }
@@ -34,7 +47,8 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
       "Implémente l'état, les mutations, le rejet des espaces et le filtrage dans App. Importe { usePersistentState } depuis './usePersistentState'. Déclare const [items, setItems] = usePersistentState<Item[]>('items', []) et const [filter, setFilter] = usePersistentState<Filter>('filter', 'Toutes'). Le filtre doit survivre au rechargement. Passe onFilter={setFilter}.",
       "Les tests Vitest sont fournis, ne les modifie pas. Les dépendances sont prêtes. Le daemon vérifie le build et les tests."
     ].join("\n") : [
-      "Ticket existant. Première action write_code sur src/App.tsx (simple placeholder à remplacer entièrement). Un seul fichier complet avec export default App. Importe React et tous les hooks utilisés en tête de fichier, puis './App.css' fourni. Pas de dépendance externe. Préfère un composant court. Si un historique est demandé, conserve les données brutes dans un seul tableau typé, dérive les résultats et les conditions de blocage après les hooks à chaque rendu, sans dupliquer l’état. Utilise des contrôles React avec labels associés et des listes HTML sémantiques.",
+      "Ticket existant. Première action write_code sur src/App.tsx (simple placeholder à remplacer entièrement). Un seul fichier complet avec export default App. Importe React et tous les hooks utilisés en tête de fichier, puis './App.css' fourni. Pas de dépendance externe. Code compact. Listes typées avec id stable, résultats dérivés à chaque rendu. Pour les select natifs garde des string simples, sans cast TS dans le JSX. Labels associés.",
+      "Avant écriture, associe chaque exigence à un élément visible ou à une règle vérifiable. Dans une liste, affiche toutes les valeurs demandées pour chaque ligne, y compris les résultats calculés. Les agrégats globaux ne remplacent pas les calculs par ligne. Respecte les unités, seuils et arrondis. Utilise des champs natifs adaptés, rejette les chaînes vides après trim et valide les nombres avant mutation.",
       ...criteria,
       "Dépendances installées. Garde src/test/studio-startup.test.tsx intact. Lance npm run build et npm test.",
     ].join("\n"),
@@ -160,7 +174,8 @@ export function projectTests(summary: string) {
   if (isBudgetLedger(summary)) return startupTest + ledgerTests;
   if (!isChecklist(summary)) {
     const range = integerRange(summary);
-    return range ? startupTest + numericChecks(range) : startupTest;
+    if (range) return startupTest + numericChecks(range);
+    return positiveIntegerInput(summary) ? startupTest + numericChecks({ min: 1 }) : startupTest;
   }
   return startupTest + `
 import { screen, fireEvent } from "@testing-library/react";
@@ -284,7 +299,7 @@ export function reviewDescription(description: string, taskId: string, outcome?:
     ...(isChecklist(description) ? [
       "Fichiers à examiner : src/App.tsx, src/ChecklistView.tsx, src/usePersistentState.ts, src/App.css et src/test/studio-startup.test.tsx.",
       "Le champ de saisie est temporaire. Vérifier la persistance des tâches et du filtre après remontage, ainsi que le rejet des espaces, le changement de statut et la suppression.",
-    ] : isBudgetLedger(description) ? ["Consulter src/EntryForm.tsx, src/App.tsx, src/usePersistentState.ts et src/test/studio-startup.test.tsx. Le test vérifie les totaux, le filtre et la suppression après remontage."] : ["Consulter src/App.tsx et src/test/studio-startup.test.tsx."]),
+    ] : isBudgetLedger(description) ? ["Consulter src/EntryForm.tsx, src/App.tsx, src/usePersistentState.ts et src/test/studio-startup.test.tsx. Le test vérifie les totaux, le filtre et la suppression après remontage."] : ["Relire src/App.tsx et src/test/studio-startup.test.tsx. Distinguer les tests de démarrage des preuves fonctionnelles. Vérifier chaque exigence du texte original dans le rendu JSX et les gestionnaires, en particulier les valeurs par ligne, les agrégats, la validation et la persistance. Lorsque pertinent, vérifier les détails de plusieurs lignes par groupe et l’ordre visible après deux insertions en ordre inverse. Demander des corrections si un élément manque."]),
     "Reviewer : vérifier les preuves sur le projet actuel. Appeler studio_review_ticket avec le ticket courant et le verdict motivé avant de répondre. Un verdict en texte seul ne modifie pas le Kanban.",
   ].join("\n");
 }
@@ -311,22 +326,30 @@ export function integerRange(summary: string) {
   return { min, max };
 }
 
-function numericChecks({min, max}: {min: number; max: number}) {
+function positiveIntegerInput(summary: string) {
+  return /\b(?:entiers?|entières?)\s+(?:strictement\s+)?positi(?:fs?|ves?)\b|\bpositive integers?\b/i.test(summary)
+    && /formulaire|saisir|saisie|entrer|input|enter|form\b/i.test(summary);
+}
+
+function numericChecks({min, max}: {min: number; max?: number}) {
+  const upper = max === undefined ? "" : `[max="${max}"]`;
+  const invalid = [min - 1, min + 0.5];
+  if (max !== undefined) invalid.push(max + 1);
   return `
 import { fireEvent, within } from "@testing-library/react";
 
-test("un champ entier borné refuse les entrées invalides sans créer de ligne", () => {
+test("un champ entier refuse les entrées invalides sans créer de ligne", () => {
   localStorage.clear();
   const view = render(<StrictMode><App /></StrictMode>);
-  const inputs = view.container.querySelectorAll<HTMLInputElement>('input[type="number"][min="${min}"][max="${max}"]');
+  const inputs = Array.from(view.container.querySelectorAll<HTMLInputElement>('input[type="number"][min="${min}"]${upper}')).filter(field => !field.step || Number(field.step) === 1);
   expect(inputs.length).toBeGreaterThan(0);
   for (const field of inputs) {
-    expect(field.step || "1").toBe("1");
+    expect(Number(field.step || "1")).toBe(1);
     const form = field.closest("form");
     expect(form).not.toBeNull();
     const submit = within(form!).getAllByRole("button").find(b => (b as HTMLButtonElement).type === "submit");
     expect(submit).toBeDefined();
-    for (const value of ["${min - 1}", "${max + 1}", "${min + 0.5}"]) {
+    for (const value of ${JSON.stringify(invalid.map(String))}) {
       const count = () => view.container.querySelectorAll("li, tbody tr").length;
       const before = count();
       fireEvent.change(field, {target: {value}});

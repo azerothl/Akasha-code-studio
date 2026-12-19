@@ -117,3 +117,36 @@ it("validates explicit integer intervals independently of the domain", () => {
   expect(integerRange("Saisir de 1 à 8 kg")).toBeUndefined();
   expect(integerRange("Saisir des entiers de 1 à 8,5")).toBeUndefined();
 });
+
+it("does not mistake accented word fragments for a service", () => {
+  const local = (summary: string) => localFrontendBrief(summary,"vite_react_ts","build",false);
+  expect(local("Préserver les notes hors ligne")).toBeDefined();
+  expect(local("Préserver les notes hors ligne".normalize("NFD"))).toBeDefined();
+  expect(local("localStorage avec server externe")).toBeUndefined();
+  expect(local("sans serveur mais avec API")).toBeUndefined();
+  expect(local("sans backend externe")).toBeDefined();
+  expect(local("localStorage avec synchronisation")).toBeUndefined();
+});
+
+it("retains grouping in history requests without imposing it on unrelated briefs", () => {
+  const local = (summary: string) => localFrontendBrief(summary,"vite_react_ts","build",false)!;
+  expect(local("Historique des commandes hors ligne").message).toContain("enregistrement par action");
+  expect(local("Carnet localStorage").message).not.toContain("enregistrement par action");
+});
+
+it("checks positive integer entry without inventing an upper bound or constraining decimal fields", () => {
+  const request = "Formulaire hors ligne avec durée entière positive et distance décimale";
+  const test = projectTests(request);
+  expect(test).toContain('[min="1"]');
+  expect(test).toContain('["0","1.5"]');
+  expect(test).not.toContain('max=');
+  expect(localFrontendBrief(request,"vite_react_ts","build",false)?.message).toContain("Number.isSafeInteger");
+  expect(projectTests("Formulaire de masse positive décimale")).toBe(startupTest);
+});
+
+it("retains ordering requirements across languages", () => {
+  const local = (summary: string) => localFrontendBrief(summary,"vite_react_ts","build",false)!;
+  expect(local("Bibliothèque triée par titre hors ligne").message).toContain("Tri demandé");
+  expect(local("Offline reading list sorted by author").message).toContain("Tri demandé");
+  expect(local("Carnet de sorties hors ligne").message).not.toContain("Tri demandé");
+});
