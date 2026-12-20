@@ -78,10 +78,14 @@ try{
  const send=(path,init={})=>fetch(base+path,{...init,signal:AbortSignal.timeout(3000)});
  const add=await send("/items",{method:"POST",headers,body:JSON.stringify({name:"StudioProbe",qty:2})});
  assert(add.ok || (add.status>=400 && add.status<500),"POST /items ne doit pas échouer en erreur serveur");
+ if(rows.length===0 && add.status===409){
+    assert.fail("Conflit HTTP 409 sur base vide. Vérifier la validation, la valeur liée à INSERT et les erreurs SQLite. DatabaseSync ne possède pas de méthode transaction(). Une saisie hors plage doit renvoyer 400 ou 422.");
+ }
  if(add.ok){
     const after=await (await send("/items")).json();
     const item=after.find(row=>row.name==="StudioProbe");
     assert(after.length===rows.length+1 && item && item.id!=null,"Une création acceptée doit apparaître dans GET /items avec id et name");
+    if(typeof item.qty==="number") assert.equal(item.qty,2,"La quantité stockée doit correspondre à la valeur envoyée, sans substitution par le résultat de validation");
     const del=await send("/items/"+encodeURIComponent(item.id),{method:"DELETE"});
     assert(del.ok,"DELETE /items/:id doit accepter un identifiant existant. Utiliser pathname.split('/').pop()");
     assert.deepEqual(await (await send("/items")).json(),rows,"La suppression doit retirer seulement la ligne créée");
