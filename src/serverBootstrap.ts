@@ -12,9 +12,9 @@ export function serverObjective(summary: string) {
     "Écris seulement server.mjs en Node.js ESM, moins de 8000 caractères. package.json et smoke.test.mjs existent déjà. Aucune dépendance externe.",
     "Importe { createServer } de node:http et { DatabaseSync } de node:sqlite. Crée const server = createServer(async (req,res)=>{ ... }); puis server.listen(Number(process.env.PORT || 3000),'127.0.0.1'). La méthode vient de req.method, le chemin de new URL(req.url,'http://localhost').pathname.",
     "SQLite synchrone new DatabaseSync(process.env.DB_PATH || './data.sqlite'). Crée les tables au démarrage avec db.exec. Utilise db.prepare(sql).all/get/run avec paramètres positionnels. Pas de callback ni de Promise SQLite.",
-    "GET / sert une interface HTML française avec formulaire, libellés, Ajouter et Supprimer. Déclare une fonction client() autonome sans jamais la lancer côté Node. Insère dans le HTML la chaîne '<script>(' + client.toString() + ')()</script>'. Toutes les références à document ou window restent dans la fonction. Utilise des chaînes simples et la concaténation, évite les backticks échappés. Utilise textContent pour les entrées utilisateur et fetch JSON. Recharge la liste et les totaux après chaque mutation.",
+    "GET / sert une interface HTML française avec formulaire, libellés, Ajouter et Supprimer. Déclare une fonction client() autonome sans jamais la lancer côté Node. Insère dans le HTML la chaîne '<script>(' + client.toString() + ')()</script>'. Toutes les références à document ou window restent dans la fonction. Utilise des chaînes simples et la concaténation, évite les backticks échappés. Sers un <form> contenant des <input> natifs et un seul bouton submit. Lis les champs via .value, jamais contenteditable. Utilise textContent uniquement pour afficher du texte, fetch pour le JSON. Recharge la liste et les totaux après chaque mutation.",
     "GET /items retourne un tableau JSON avec id, name, qty (si quantité) et résultats par ligne calculés uniquement côté serveur. POST /items reçoit un objet JSON. DELETE /items/:id extrait pathname.split('/').pop(). Réponds 4xx sur JSON invalide (try/catch) ou saisie refusée.",
-    "Valide côté serveur avant insertion. Nettoie les noms, vérifie les contraintes demandées, Number.isSafeInteger pour tout entier, lower(name) pour unicité insensible à la casse, SUM sur toutes les lignes pour plafonds globaux.",
+    "Valide côté serveur avant insertion. Nettoie les noms, vérifie les contraintes demandées, Number.isSafeInteger pour tout entier, lower(name) pour unicité insensible à la casse, Pour chaque agrégat SQLite utilise un alias explicite, par exemple SELECT COALESCE(SUM(qty),0) AS total puis .get().total pour les plafonds globaux.",
   ].join("\n");
 }
 
@@ -48,6 +48,8 @@ try{
  assert(res?.ok,"GET / attendu sur PORT, reçu "+(res?.status ?? "aucune réponse")+". Vérifier req.method et server.listen sur le résultat de createServer.");
  const html=await res.text();
  assert.match(html,/<(?:html|body|main|form|div)\\b/i);
+ const markup=html.replace(/<script\\b[^>]*>[\\s\\S]*?<\\/script>/gi,"").replace(/<!--[\\s\\S]*?-->/g,"");
+ assert.match(markup,/<form\\b[^>]*>(?:(?!<\\/form>)[\\s\\S])*?<input\\b/i,"GET / doit contenir un formulaire HTML avec champ input natif. Lire .value, éviter contenteditable.");
  for(const match of html.matchAll(/<script\\s*>([\\s\\S]*?)<\\/script>/gi)){
    new Script(match[1],{filename:"interface.js"});
  }
