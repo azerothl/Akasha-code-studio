@@ -17,6 +17,9 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
     criteria.push("Importer { usePersistentState } depuis './usePersistentState' (fichier fourni src/usePersistentState.ts). Pour chaque état persistant remplacer useState par usePersistentState<Type>('clé', valeurInitiale). Aucun effet de lecture ou écriture dans App.tsx. Vérifier le remontage sous StrictMode.");
   }
   const range = integerRange(summary);
+  if (intervalChecks(summary)) {
+    criteria.push("Pour valider une insertion, utilise les durées de toute la liste candidate et autant d’intervalles que de paires adjacentes. Trois entrées consomment deux intervalles. Réutilise le même calcul pour le résumé et pour la limite.");
+  }
   if (/(?:^|\s)(?:tri(?:er|é(?:e)?s?|s?)|sort(?:ed|ing)?|ordonn(?:er|é(?:e)?s?))(?=\s|[.,;]|$)/iu.test(text)) {
     criteria.push("Tri demandé : construis la liste affichée par filtrage puis tri d’une copie selon la clé demandée, même sans filtre actif. Affiche cette liste triée. Vérifie deux ajouts dans l’ordre inverse et la suppression par id stable. Pour les totaux, respecte la portée demandée (globale ou filtrée).");
   }
@@ -410,6 +413,14 @@ test("capacité cumulée avec un intervalle entre deux entrées", () => {
     expect(entries(), "Refuser un dépassement : compter aussi le nouvel intervalle de ${interval} dans la durée après ajout").toBe(1);
     add("Gamma", ${max-interval-2});
     expect(entries(), "Accepter la capacité exacte de ${max} sans intervalle final").toBe(2);
+    ${max >= 2*interval+4 ? `
+    submitInterval.click(view.getAllByRole("button", {name:/Supprimer/i})[1]);
+    add("Delta", 1);
+    expect(entries()).toBe(2);
+    add("Epsilon", ${max-2*interval-2});
+    expect(entries(), "Refuser un dépassement : trois entrées exigent DEUX intervalles de ${interval}").toBe(2);
+    add("Zeta", ${max-2*interval-3});
+    expect(entries(), "Accepter trois entrées à la capacité exacte de ${max}").toBe(3);` : ""}
   } finally { view.unmount(); localStorage.clear(); }
 });
 `;
