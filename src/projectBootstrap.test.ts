@@ -224,6 +224,14 @@ it("keeps integer input checks when only the output uses decimals", () => {
   expect(tests).toContain("Un nombre obligatoire vide");
 });
 
+it("derives the exact fit and one-unit overflow from a fixed gap in matching units", () => {
+  const spec = "Période de 80 secondes. Formulaire Nom et Durée en secondes de 1 à 80, bouton Ajouter. Refuse les dépassements. 5 secondes de transition entre entrées. Supprimer.";
+  expect(projectTests(spec)).toContain('add("Beta", 74)');
+  expect(projectTests(spec)).toContain('add("Gamma", 73)');
+  expect(projectTests(spec.replace("5 secondes","5 minutes"))).not.toContain("submitInterval");
+  expect(projectTests(spec.replace("entre","après"))).not.toContain("submitInterval");
+});
+
 it("distinguishes a requested line count from the monetary value", () => {
   const prompt = (line: string) => localFrontendBrief("Application sans serveur. Formulaire Nom, A et B entiers, bouton Ajouter. Liste chaque groupe avec " + line + " et bouton Supprimer.", "vite_react_ts", "build", false)!.message;
   expect(prompt("effectif et montant")).toContain("somme des deux quantités");

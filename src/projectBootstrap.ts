@@ -209,7 +209,7 @@ export function projectTests(summary: string) {
   if (isBudgetLedger(summary)) return startupTest + ledgerTests;
   if (!isChecklist(summary)) {
     const range = integerRange(summary);
-    const tests = startupTest + interactionChecks(summary) + (requiresCheckbox(summary) ? checkboxChecks(summary) : "") + (visibleZero(summary) ? emptyStateChecks : "") + (requiresLineProduct(summary) ? lineProductChecks : "");
+    const tests = startupTest + interactionChecks(summary) + intervalChecks(summary) + (requiresCheckbox(summary) ? checkboxChecks(summary) : "") + (visibleZero(summary) ? emptyStateChecks : "") + (requiresLineProduct(summary) ? lineProductChecks : "");
     if (range) return tests + numericChecks(range);
     return positiveIntegerInput(summary) ? tests + numericChecks({ min: 1 }) : tests;
   }
@@ -375,6 +375,44 @@ function integerGroup(summary: string) {
 
 function requiresPresentNumbers(summary: string) {
   return (integerGroup(summary) && /obligatoires?/iu.test(summary)) || /(?:refus|rejet|interdi)[^.]{0,100}(?:absent|manquant)|(?:nombres?|valeurs?|champs?) (?:numériques? )?obligatoires?/iu.test(summary);
+}
+
+// A fixed interval between entries consumes capacity only from the second
+// entry on. Infer the boundary only when the total and units are unambiguous.
+function intervalChecks(summary: string) {
+  const capacity = summary.match(/\b(?:de|sur|limité[e]? à) (\d+) (minutes?|secondes?|heures?)\b/iu);
+  const gap = summary.match(/\b(\d+) (minutes?|secondes?|heures?) (?:de |d['’])(?:pause|transition|intervalle|battement|marge|délai) entre\b/iu);
+  const form = summary.match(/formulaire (?:titre|nom|libellé) et durée en (minutes?|secondes?|heures?)[^.,]*? de 1 à (\d+)\b/iu);
+  if (!capacity || !gap || !form || !/refuse[^.]*dépassement/iu.test(summary)
+    || !/bouton ajouter/iu.test(summary) || !/supprimer/iu.test(summary)) return "";
+  const unit = (s: string) => s.toLowerCase().replace(/s$/, "");
+  const max = Number(capacity[1]), interval = Number(gap[1]);
+  if (unit(form[1]) !== unit(capacity[2]) || unit(gap[2]) !== unit(capacity[2])
+    || max !== Number(form[2]) || !Number.isSafeInteger(max) || interval < 1 || max < interval + 3) return "";
+  return `
+import { fireEvent as submitInterval } from "@testing-library/react";
+test("capacité cumulée avec un intervalle entre deux entrées", () => {
+  localStorage.clear();
+  const view = render(<StrictMode><App /></StrictMode>);
+  const add = (name:string, duration:number) => {
+    const button = view.getByRole("button", {name:/^Ajouter$/i}) as HTMLButtonElement;
+    const form = button.form ?? view.container;
+    const inputs = Array.from(form.querySelectorAll<HTMLInputElement>("input"));
+    submitInterval.change(inputs.find(f => f.type === "text")!, {target:{value:name}});
+    submitInterval.change(inputs.find(f => f.type === "number")!, {target:{value:String(duration)}});
+    submitInterval.click(button);
+  };
+  const entries = () => view.queryAllByRole("button", {name:/Supprimer/i}).length;
+  try {
+    add("Alpha", 2);
+    expect(entries()).toBe(1);
+    add("Beta", ${max-interval-1});
+    expect(entries(), "Refuser un dépassement : compter aussi le nouvel intervalle de ${interval} dans la durée après ajout").toBe(1);
+    add("Gamma", ${max-interval-2});
+    expect(entries(), "Accepter la capacité exacte de ${max} sans intervalle final").toBe(2);
+  } finally { view.unmount(); localStorage.clear(); }
+});
+`;
 }
 
 function interactionChecks(summary: string) {
