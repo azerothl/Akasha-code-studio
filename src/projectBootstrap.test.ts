@@ -224,6 +224,13 @@ it("keeps integer input checks when only the output uses decimals", () => {
   expect(tests).toContain("Un nombre obligatoire vide");
 });
 
+it("keeps the precision of results independent of integer input constraints", () => {
+  const prompt = (kind: string) => localFrontendBrief("Application sans serveur. Formulaire Nom, A et B " + kind + ", bouton Ajouter. Affiche la moyenne à deux décimales.", "vite_react_ts", "build", false)!.message;
+  expect(prompt("entiers")).toContain("step='1'");
+  expect(prompt("entiers")).not.toContain("step='any'");
+  expect(prompt("décimaux")).toContain("step='any'");
+});
+
 it("preserves trailing zeroes only when fixed precision is requested", () => {
   const prompt = (suffix: string) => localFrontendBrief("Application sans serveur. Affiche le total " + suffix, "vite_react_ts", "build", false)!.message;
   expect(prompt("à deux décimales.")).toContain("toFixed(2)");
