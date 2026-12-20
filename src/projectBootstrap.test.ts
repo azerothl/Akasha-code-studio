@@ -316,3 +316,14 @@ it("binds different minima to the declared fields of one integer group", () => {
   expect(checks).toContain('String(min-1)');
   expect(checks).toContain('interact.change(measures[index]');
 });
+
+it("keeps the phased board and the entire local brief for long projects", () => {
+  const local = "Application hors ligne avec localStorage. ".padEnd(600, "x");
+  const delivery = (s:string) => localFrontendBrief(s,"vite_react_ts","build",false);
+  expect(delivery(local)?.phased).toBe(false);
+  expect(delivery(local+"y")?.phased).toBe(true);
+  expect(delivery(local+"y")?.ticket.description).toBe(local+"y");
+  expect(delivery(local+" serveur")).toBeUndefined();
+  expect(delivery(local+"é".repeat(1800))).toBeUndefined();
+  expect(localFrontendBrief(local+"y","vite_react_ts","plan",false)).toBeUndefined();
+});

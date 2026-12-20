@@ -788,25 +788,26 @@ export default function App() {
             await api.writeRawFile(request.projectId, path, projectTests(request.brief.ticket.description));
           }
         }
-        const objective = request.brief && !isChecklist(request.brief.ticket.description)
-          ? await versionedBrief(request.brief.message, await api.readRawFile(request.projectId, "src/App.tsx").then(file => file.content).catch(() => undefined))
-          : request.brief?.message;
-        const catalog = request.brief ? await api.getStudioExecutionCatalog().catch(() => null) : null;
-        const goal = request.brief && catalog?.actions && catalog.goals ? {
+        const direct = request.brief?.phased ? undefined : request.brief;
+        const objective = direct && !isChecklist(direct.ticket.description)
+          ? await versionedBrief(direct.message, await api.readRawFile(request.projectId, "src/App.tsx").then(file => file.content).catch(() => undefined))
+          : direct?.message;
+        const catalog = direct ? await api.getStudioExecutionCatalog().catch(() => null) : null;
+        const goal = direct && catalog?.actions && catalog.goals ? {
           objective: objective!,
           criteria: frontendAcceptance,
           max_cycles: request.limits.cycles,
           max_seconds: request.limits.seconds,
           max_tokens: request.limits.tokens,
         } : undefined;
-        const ticket = request.brief
+        const ticket = direct
           ? await api.createStudioTicket(request.projectId, {
-              ...request.brief.ticket,
+              ...direct.ticket,
               ...(goal ? { assigned_agent: "studio_fullstack" } : {}),
             })
           : undefined;
         const { task_id, studio_ticket_id } = await api.sendMessage({
-          message: objective ?? [request.message, planningInstructions].join("\n\n"),
+          message: objective ?? [request.message, planningInstructions, ...(request.brief?.phased ? ["[Studio local par étapes v1]"] : [])].join("\n\n"),
           ...(goal ? { studio_action: "goal" as const, studio_goal: goal } : {}),
           ...(ticket ? { studio_ticket_id: ticket.id, studio_acceptance_criteria: frontendAcceptance } : {}),
           ...(request.model ? { studio_model: request.model } : {}),
@@ -840,7 +841,9 @@ export default function App() {
         pollTaskAbortRef.current = controller;
         setStatus("Première tâche lancée");
         await pollTask(task_id, controller.signal, request.projectId);
-        if (!request.brief) return;
+        // A completed planning task has not implemented the app yet. Let
+        // Kanban own its dependency chain and any resulting corrections.
+        if (!request.brief || request.brief.phased) return;
         const active = () => !controller.signal.aborted && selectedIdRef.current === request.projectId
           && pollTaskAbortRef.current === controller && !editorDirtyRef.current;
         try {

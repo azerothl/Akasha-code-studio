@@ -1,7 +1,7 @@
 import type { StudioCodeMode } from "./api";
 
 export function localFrontendBrief(summary: string, preset: string, mode: StudioCodeMode, hasServices: boolean) {
-  if (preset !== "vite_react_ts" || mode === "plan" || hasServices || summary.length > 600) return;
+  if (preset !== "vite_react_ts" || mode === "plan" || hasServices || new TextEncoder().encode(summary).length > 4096) return;
   // JS word boundaries split accented words. Match only whole Unicode terms,
   // including when removing explicit exclusions from a local-only brief.
   const text = summary.normalize("NFC");
@@ -71,7 +71,12 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
     criteria.push("Restaurer le filtre actif après rechargement. Le test src/test/studio-startup.test.tsx vérifie les trois filtres après remontage, les tâches et la suppression.");
     criteria.push("Vérifier dans src/ChecklistView.tsx le formulaire avec onSubmit pour Entrée, des cases à cocher natives et des boutons de filtre dont les textes visibles sont exactement Toutes, Actives, Terminées. Garde le code TSX court et vérifie les balises fermantes.");
   }
+  // Long local projects provision the same neutral infrastructure but
+  // retain the initial tracker, four dependent tickets and separate reviews.
+  const phased = summary.length > 600;
+  if (phased && (isChecklist(summary) || isBudgetLedger(summary))) return;
   return {
+    phased,
     message: isChecklist(summary) ? [
       summary,
       "Remplace uniquement src/App.tsx avec write_code. Exporte App par défaut et importe './App.css'.",
@@ -81,7 +86,7 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
       "Implémente l'état, les mutations, le rejet des espaces et le filtrage dans App. Importe { usePersistentState } depuis './usePersistentState'. Déclare const [items, setItems] = usePersistentState<Item[]>('items', []) et const [filter, setFilter] = usePersistentState<Filter>('filter', 'Toutes'). Le filtre doit survivre au rechargement. Passe onFilter={setFilter}.",
       "Les tests Vitest sont fournis, ne les modifie pas. Les dépendances sont prêtes. Le daemon vérifie le build et les tests."
     ].join("\n") : [
-      "Ticket existant. Première action write_code sur src/App.tsx (simple placeholder à remplacer entièrement). Un seul fichier complet avec export default App. Importe React et tous les hooks utilisés en tête de fichier, puis './App.css' fourni. Pas de dépendance externe. Code compact. Listes typées avec id stable, résultats dérivés à chaque rendu. Pour les select natifs garde des string simples, sans cast TS dans le JSX. Labels associés. En JSX écris les compteurs {n}/{max} sans dollar parasite. Vérifie le texte rendu, aucun NaN ni undefined. Sépare les valeurs voisines. Pour les nombres conserve la saisie en string initialement vide, refuse le vide avant conversion Number au submit.",
+      "Ticket existant. Première action write_code sur src/App.tsx (simple placeholder à remplacer entièrement). Un seul fichier complet avec export default App. Importe React et tous les hooks utilisés en tête de fichier, puis './App.css' fourni. Pas de dépendance externe. Code compact. Listes typées avec id stable, résultats dérivés à chaque rendu. Pour les select natifs garde des string simples, sans cast TS dans le JSX. Labels associés. Libellés en langage courant avec les mots de la demande, sans variables ni expressions de calcul internes. En JSX écris les compteurs {n}/{max} sans dollar parasite. Vérifie le texte rendu, aucun NaN ni undefined. Sépare les valeurs voisines. Pour les nombres conserve la saisie en string initialement vide, refuse le vide avant conversion Number au submit.",
       ...(integerGroup(summary) ? [] : ["Pour les champs acceptant des décimales, utilise step='any'."]),
       "Avant écriture, associe chaque exigence à un élément visible ou à une règle vérifiable. Pour chaque ligne, écris dans le JSX la liste complète des valeurs demandées. Rends chaque total, taux, prix ou bilan demandé par élément directement dans le map, même si les opérandes sont visibles. Les agrégats globaux ne remplacent pas les calculs par ligne. Respecte les unités, seuils et arrondis. Utilise des champs natifs adaptés, rejette les chaînes vides après trim et valide les nombres avant mutation.",
       ...criteria,
@@ -326,6 +331,12 @@ form, nav, .filters, .input-group, li, label { display: flex; align-items: cente
 ul { padding: 0; list-style: none }
 li { padding: .65rem 0; border-bottom: 1px solid #e1e7ee }
 li button { margin-left: auto }
+@media (max-width: 46rem) {
+  table { display:block; min-width:0; max-width:100%; overflow-x:auto; overflow-wrap:normal; border-spacing:0 }
+  th, td { padding:.5rem; border-bottom:1px solid #e1e7ee; text-align:start }
+  th { background:#edf3fa }
+  td button { white-space:nowrap; max-width:none }
+}
 .ledger-totals {display:flex; flex-wrap:wrap; gap:.75rem; margin-bottom:1.25rem}
 :where(div, article, section, li) > span + :where(span,button) { margin-inline-start:.6rem }
 :where(div, article, section, li) > span { overflow-wrap:anywhere }
