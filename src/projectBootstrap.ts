@@ -29,6 +29,9 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
   if (visibleZero(summary)) {
     criteria.push("État vide : garde le résumé et les valeurs calculées visibles dès le premier rendu et après suppression du dernier élément. Affiche zéro avec la précision demandée et protège toute division par zéro.");
   }
+  if (/(?:deux|2) décimales/iu.test(summary)) {
+    criteria.push("Pour les résultats demandés à deux décimales, conserve la valeur numérique pour les calculs et affiche directement la chaîne de toFixed(2) dans le JSX. Vérifie les zéros finaux après suppression, même pour un résultat entier.");
+  }
   if (/sans (?:changer|modifier|affecter)[^.]*totaux/i.test(summary)) {
     criteria.push("Calcule tous les agrégats globaux sur la collection complète avant filtre. Le filtre ne change que les lignes affichées. Vérifie les totaux avec deux lignes distinctes avant et après filtrage.");
   }
@@ -518,6 +521,8 @@ export function reviewChecklist(description: string) {
     "Audit de conformité. Compare dans l’ordre chaque exigence au code observé.",
     ...clauses.map((clause, i) => (i + 1) + ". " + clause),
     "Dans review_notes, groupe les numéros conformes et résume les preuves dans App.tsx en quelques phrases courtes. Pour tout manque, identifie le numéro et le défaut. Pour les listes, simule une ligne avec des valeurs distinctes et énumère ses sorties visibles. Des opérandes affichés ne prouvent pas que leur résultat est affiché. Distingue données par ligne, groupes et agrégats.",
+    ...(/(?:deux|2) décimales/iu.test(description)
+      ? ["Vérifie les zéros finaux sur un résultat entier après suppression. Une conversion numérique après formatage peut les supprimer."] : []),
     ...(/(?:^|\s)(?:tri(?:er|é(?:e)?s?|s?)|sort(?:ed|ing)?)(?=\s|[.,;]|$)/iu.test(description)
       ? ["Vérifie le tri avec deux insertions inversées."] : []),
     "Avant tout verdict, simule un refus et deux ajouts avec des valeurs différentes puis une suppression. Contrôle les résultats par ligne, les bornes, le signe et la portée des cumuls. Les tests de montage ou d’ajout ne prouvent pas ces calculs. Identifie un contre-exemple chiffré si le résultat est faux.",

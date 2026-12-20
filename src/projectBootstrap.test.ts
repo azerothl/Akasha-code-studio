@@ -224,6 +224,13 @@ it("keeps integer input checks when only the output uses decimals", () => {
   expect(tests).toContain("Un nombre obligatoire vide");
 });
 
+it("preserves trailing zeroes only when fixed precision is requested", () => {
+  const prompt = (suffix: string) => localFrontendBrief("Application sans serveur. Affiche le total " + suffix, "vite_react_ts", "build", false)!.message;
+  expect(prompt("à deux décimales.")).toContain("toFixed(2)");
+  expect(prompt("à 2 décimales.")).toContain("zéros finaux");
+  expect(prompt("en unités.")).not.toContain("zéros finaux");
+});
+
 it("keeps global aggregates independent of sorting and distinguishes magnitude from sign", () => {
   const request = "Liste sans serveur. Trier par écart en valeur absolue. Filtrer sans modifier les totaux.";
   const message = localFrontendBrief(request, "vite_react_ts", "build", false)!.message;
