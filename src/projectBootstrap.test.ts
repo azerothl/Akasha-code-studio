@@ -230,6 +230,8 @@ it("derives the exact fit and one-unit overflow from a fixed gap in matching uni
   expect(projectTests(spec)).toContain('add("Gamma", 73)');
   expect(projectTests(spec)).toContain('add("Epsilon", 68)');
   expect(projectTests(spec)).toContain('add("Zeta", 67)');
+  expect(projectTests(spec)).not.toContain("Durée restante après");
+  expect(projectTests(spec + " Affiche le temps restant.")).toContain("Durée restante après");
   expect(projectTests(spec.replace("80 secondes", "9 secondes").replace("1 à 80", "1 à 9"))).not.toContain('add("Zeta"');
   expect(projectTests(spec.replace("5 secondes","5 minutes"))).not.toContain("submitInterval");
   expect(projectTests(spec.replace("entre","après"))).not.toContain("submitInterval");

@@ -18,7 +18,7 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
   }
   const range = integerRange(summary);
   if (intervalChecks(summary)) {
-    criteria.push("Pour valider une insertion, utilise les durées de toute la liste candidate et autant d’intervalles que de paires adjacentes. Trois entrées consomment deux intervalles. Réutilise le même calcul pour le résumé et pour la limite.");
+    criteria.push("Calcule la durée avec une seule fonction sur une liste : somme des durées + Math.max(0, liste.length - 1) fois l’intervalle. Appelle-la sur la liste candidate pour le refus, et sur la liste actuelle pour les totaux affichés. Une seule entrée ne consomme aucun intervalle.");
   }
   if (/(?:^|\s)(?:tri(?:er|é(?:e)?s?|s?)|sort(?:ed|ing)?|ordonn(?:er|é(?:e)?s?))(?=\s|[.,;]|$)/iu.test(text)) {
     criteria.push("Tri demandé : construis la liste affichée par filtrage puis tri d’une copie selon la clé demandée, même sans filtre actif. Affiche cette liste triée. Vérifie deux ajouts dans l’ordre inverse et la suppression par id stable. Pour les totaux, respecte la portée demandée (globale ou filtrée).");
@@ -406,17 +406,31 @@ test("capacité cumulée avec un intervalle entre deux entrées", () => {
     submitInterval.click(button);
   };
   const entries = () => view.queryAllByRole("button", {name:/Supprimer/i}).length;
+  ${/restant/iu.test(summary) ? `
+  const checkRemaining = (used:number) => {
+    const text = document.createTreeWalker(view.container, NodeFilter.SHOW_TEXT);
+    const numbers:number[] = [];
+    while (text.nextNode()) {
+      if (text.currentNode.parentElement?.closest("button, [hidden], script, style")) continue;
+      const values = text.currentNode.textContent?.match(/-?[0-9]+(?:[.,][0-9]+)?/g) ?? [];
+      numbers.push(...values.map(v => Number(v.replace(",", "."))));
+    }
+    expect(numbers, "Durée restante après ajout. Compter uniquement les intervalles entre entrées").toContain(${max} - used);
+  };` : "const checkRemaining = (_used:number) => {};"}
   try {
     add("Alpha", 2);
     expect(entries()).toBe(1);
+    checkRemaining(2);
     add("Beta", ${max-interval-1});
     expect(entries(), "Refuser un dépassement : compter aussi le nouvel intervalle de ${interval} dans la durée après ajout").toBe(1);
     add("Gamma", ${max-interval-2});
     expect(entries(), "Accepter la capacité exacte de ${max} sans intervalle final").toBe(2);
+    checkRemaining(${max});
     ${max >= 2*interval+4 ? `
     submitInterval.click(view.getAllByRole("button", {name:/Supprimer/i})[1]);
     add("Delta", 1);
     expect(entries()).toBe(2);
+    checkRemaining(${interval+3});
     add("Epsilon", ${max-2*interval-2});
     expect(entries(), "Refuser un dépassement : trois entrées exigent DEUX intervalles de ${interval}").toBe(2);
     add("Zeta", ${max-2*interval-3});
