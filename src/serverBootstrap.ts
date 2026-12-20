@@ -54,6 +54,15 @@ try{
  assert.match(markup,/<form\\b[^>]*>(?:(?!<\\/form>)[\\s\\S])*?<input\\b/i,"GET / doit contenir un formulaire HTML avec champ input natif. Lire .value, éviter contenteditable.");
  const scripts=[...html.matchAll(/<script\\b([^>]*)>([\\s\\S]*?)<\\/script\\s*>/gi)];
  assert(scripts.length>0 && scripts.length===(html.match(/<script\\b/gi)||[]).length,"GET / doit contenir un script client complet avec sa balise fermante </script>.");
+ if(scripts.length===1){
+   const code=scripts[0][2].trim();
+   if(/^(?:async\\s+)?function\\s+[A-Za-z_$][\\w$]*\\s*\\(/.test(code) && !/\\son\\w+\\s*=/i.test(markup)){
+     // Parse, never evaluate. A lone declaration also parses as a function expression.
+     let onlyDeclaration=false;
+     try { new Script("("+code.replace(/;\\s*$/,"")+")"); onlyDeclaration=true; } catch {}
+     assert(!onlyDeclaration,"Le script client déclare une fonction sans appel. Appeler explicitement la fonction après sa déclaration, pour activer le formulaire.");
+   }
+ }
  for(const [,attrs,code] of scripts){
    if(!/\\btype\\s*=/i.test(attrs)||/javascript/i.test(attrs))new Script(code,{filename:"interface.js"});
  }
