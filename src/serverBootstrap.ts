@@ -52,8 +52,10 @@ try{
  assert.match(html,/<(?:html|body|main|form|div)\\b/i);
  const markup=html.replace(/<script\\b[^>]*>[\\s\\S]*?<\\/script>/gi,"").replace(/<!--[\\s\\S]*?-->/g,"");
  assert.match(markup,/<form\\b[^>]*>(?:(?!<\\/form>)[\\s\\S])*?<input\\b/i,"GET / doit contenir un formulaire HTML avec champ input natif. Lire .value, éviter contenteditable.");
- for(const match of html.matchAll(/<script\\s*>([\\s\\S]*?)<\\/script>/gi)){
-   new Script(match[1],{filename:"interface.js"});
+ const scripts=[...html.matchAll(/<script\\b([^>]*)>([\\s\\S]*?)<\\/script\\s*>/gi)];
+ assert(scripts.length>0 && scripts.length===(html.match(/<script\\b/gi)||[]).length,"GET / doit contenir un script client complet avec sa balise fermante </script>.");
+ for(const [,attrs,code] of scripts){
+   if(!/\\btype\\s*=/i.test(attrs)||/javascript/i.test(attrs))new Script(code,{filename:"interface.js"});
  }
  const list=await fetch(base+"/items",{signal:AbortSignal.timeout(3000)});
  const rows=await list.json();
