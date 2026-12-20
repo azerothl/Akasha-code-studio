@@ -41,7 +41,7 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
   if (/valeur absolue/i.test(summary)) {
     criteria.push("Conserve les différences signées par ligne. Pour chaque cumul demandé en valeur absolue, additionne les magnitudes positives avec Math.abs. Vérifie le signe du résultat final séparément des cumuls.");
   }
-  if (/refuse[^.]*(?:sans |moins de |dépassement)/i.test(summary)) {
+  if (/refuse[^.]*(?:sans (?!tenir compte|distinction|considérer)|moins de |dépassement)/i.test(summary)) {
     criteria.push("Traduis chaque refus en une condition avant insertion. Sans X ou moins de 1 X impose X >= 1 même si le total est positif. Vérifie aussi la capacité cumulée avant ajout et accepte sa borne exacte.");
   }
   if (integerGroup(summary) && /(?:liste|affiche) chaque [^.]*? avec (?:un |le |l['’])?(?:effectif|nombre (?:de |d['’])|quantité totale)[^.]*montant/iu.test(summary)) {
@@ -50,8 +50,10 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
   if (requiresCheckbox(summary)) {
     criteria.push("Case demandée : utilise un input type=checkbox avec label accessible et checked contrôlé, pas un texte statique. Si le filtre doit persister, lie son booléen à usePersistentState<boolean>. Vérifie les deux états.");
   }
-  if (!range && positiveIntegerInput(summary) && !isChecklist(summary) && !isBudgetLedger(summary)) {
-    criteria.push('Pour la saisie entière positive, form onSubmit avec bouton type="submit", input type="number" min={1} step={1} required. Avant mutation : Number puis Number.isSafeInteger et > 0. Ne tronque jamais via parseInt. Les champs décimaux restent distincts avec leur propre step.');
+  const minimum = integerMinimum(summary);
+  if (!range && minimum !== undefined && !isChecklist(summary) && !isBudgetLedger(summary)) {
+    const condition = minimum === 0 ? ">= 0 (zéro autorisé)" : "> 0";
+    criteria.push(`Pour la saisie entière concernée, form onSubmit avec bouton type="submit", input type="number" min={${minimum}} step={1} required. Avant mutation : Number puis Number.isSafeInteger et ${condition}. Ne tronque jamais via parseInt. Les champs décimaux gardent leurs propres bornes et leur propre step.`);
   }
   if (range && !isChecklist(summary) && !isBudgetLedger(summary)) {
     criteria.push(`Saisie entière : utilise un form onSubmit avec preventDefault, bouton type="submit", label associé et input type="number" min={${range.min}} max={${range.max}} step={1}. Garde la saisie brute en string avec useState. Avant toute mutation, rejette le vide si requis, puis convertis par Number, vérifie Number.isSafeInteger et les deux bornes. Jamais parseInt ni arrondi. Le test vérifie les contraintes HTML et les valeurs invalides. Autres boutons type="button".`);
@@ -214,7 +216,8 @@ export function projectTests(summary: string) {
     const range = integerRange(summary);
     const tests = startupTest + interactionChecks(summary) + intervalChecks(summary) + (requiresCheckbox(summary) ? checkboxChecks(summary) : "") + (visibleZero(summary) ? emptyStateChecks : "") + (requiresLineProduct(summary) ? lineProductChecks : "");
     if (range) return tests + numericChecks(range);
-    return positiveIntegerInput(summary) ? tests + numericChecks({ min: 1 }) : tests;
+    const min = integerMinimum(summary);
+    return min === undefined ? tests : tests + numericChecks({ min });
   }
   return startupTest + `
 import { screen, fireEvent } from "@testing-library/react";
@@ -539,15 +542,35 @@ import { act } from "@testing-library/react";
 `;
 }
 
-function positiveIntegerInput(summary: string) {
-  if (/\b(?:entiers?|entières?|integers?)\b/i.test(summary)
-      && /(?:refus|rejet|interdi|reject)[^.]*\bnon[- ]positi/i.test(summary)
-      && /formulaire|saisir|saisie|entrer|input|enter|form\b/i.test(summary)) return true;
-  return /\b(?:entiers?|entières?)\s+(?:strictement\s+)?positi(?:fs?|ves?)\b|\bpositive integers?\b/i.test(summary)
-    && /formulaire|saisir|saisie|entrer|input|enter|form\b/i.test(summary);
+// Bind a lower bound to the integer field or an explicit rule for all
+// numbers. In a mixed form, a neighbouring decimal can have another sign rule.
+function integerMinimum(summary: string): 0 | 1 | undefined {
+  const text = summary.normalize("NFC").toLowerCase();
+  const integer = /\b(?:entiers?|entières?|integers?)\b/u;
+  if (!integer.test(text) || !/\b(?:formulaire|saisir|saisie|entrer|input|enter|form)\b/u.test(text)) return;
+
+  const bounds = new Set<0 | 1>();
+  if (/\b(?:entiers?|entières?)\s+(?:strictement\s+)?positi(?:fs?|ves?)\b|(?<!non[- ])\bpositive integers?\b/u.test(text)) bounds.add(1);
+  if (/\b(?:entiers?|entières?)\s+non[- ]négati(?:fs?|ves?)\b|\bnon[- ]?negative integers?\b/u.test(text)) bounds.add(0);
+
+  const declarations = text.split(/[.,;!?]|\b(?:et|and)\b/u).filter(field => integer.test(field));
+  for (const [rule] of text.matchAll(/\b(?:refus|rejet|interdi|reject)\p{L}*[^.;!?]*/gu)) {
+    for (const [, subject, constraint] of rule.matchAll(/(\p{L}+)\s+(non[- ]positi(?:fs?|ves?)|(?:nul(?:le)?s?\s+(?:ou|et)\s+)?négati(?:fs?|ves?))\b/gu)) {
+      if (!/^(?:nombres?|valeurs?|entiers?|entières?)$/u.test(subject)
+          && !declarations.some(field => field.match(/\p{L}+/gu)?.includes(subject))) continue;
+      bounds.add(constraint.startsWith("non") || constraint.startsWith("nul") ? 1 : 0);
+    }
+    if (/\bnon[- ]positive (?:integers?|numbers?)\b/u.test(rule)) bounds.add(1);
+    if (/\bnegative (?:integers?|numbers?)\b/u.test(rule)) bounds.add(0);
+  }
+  return bounds.size === 1 ? [...bounds][0] : undefined;
 }
 
 function numericChecks({min, max}: {min: number; max?: number}) {
+  const zeroAllowed = min === 0 ? `
+    fireEvent.change(field, {target: {value: "0"}});
+    expect(field.value).toBe("0");
+    expect(field.checkValidity()).toBe(true);` : "";
   const upper = max === undefined ? "" : `[max="${max}"]`;
   const invalid = [min - 1, min + 0.5];
   if (max !== undefined) invalid.push(max + 1);
@@ -564,7 +587,7 @@ test("un champ entier refuse les entrées invalides sans créer de ligne", () =>
     const form = field.closest("form");
     expect(form).not.toBeNull();
     const submit = within(form!).getAllByRole("button").find(b => (b as HTMLButtonElement).type === "submit");
-    expect(submit).toBeDefined();
+    expect(submit).toBeDefined();${zeroAllowed}
     for (const value of ${JSON.stringify(invalid.map(String))}) {
       const count = () => view.container.querySelectorAll("li, tbody tr").length;
       const before = count();

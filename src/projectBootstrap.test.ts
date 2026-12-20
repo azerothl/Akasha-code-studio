@@ -265,3 +265,41 @@ it("keeps global aggregates independent of sorting and distinguishes magnitude f
   expect(message).toContain("Math.abs");
   expect(message).not.toContain("calcule-le sur cette même liste");
 });
+
+it("keeps a zero-allowed count separate from a positive decimal measure", () => {
+  const request = "Formulaire hors ligne Nom, Mesure décimale et Nombre de points entier obligatoires. Refuse les doublons sans tenir compte de la casse, mesure non positive et nombre négatif.";
+  const message = localFrontendBrief(request, "vite_react_ts", "build", false)!.message;
+  expect(message).toContain("min={0} step={1}");
+  expect(message).toContain("zéro autorisé");
+  expect(message).not.toContain("min={1}");
+  expect(message).not.toContain("Sans X");
+  const checks = projectTests(request);
+  expect(checks).toContain('[min="0"]');
+  expect(checks).toContain('["-1","0.5"]');
+  expect(checks).toContain('expect(field.value).toBe("0")');
+  expect(checks).not.toContain('[min="1"]');
+});
+
+it.each([
+  ["les nombres non positifs", 1],
+  ["les nombres nuls ou négatifs", 1],
+  ["les nombres négatifs", 0],
+  ["les valeurs non positives", 1],
+  ["les valeurs négatives", 0],
+  ["les quantités non positives et les longueurs négatives", 1],
+  ["les longueurs non positives et les quantités négatives", 0],
+] as const)("infers integer bounds for refusal of %s", (rule, min) => {
+  const request = "Formulaire hors ligne, Longueurs décimales et Quantités entières. Refuse " + rule + ".";
+  expect(projectTests(request)).toContain('[min="' + min + '"]');
+  expect(localFrontendBrief(request,"vite_react_ts","build",false)!.message).toContain("min={" + min + "}");
+});
+
+it("does not invent a bound for an unrelated integer or an ambiguous group", () => {
+  const form = "Formulaire hors ligne, longueur décimale et quantité entière. ";
+  for (const request of [form + "Refuse une longueur non positive.", form + "Refuse les valeurs négatives et les nombres non positifs.", form]) {
+    expect(projectTests(request)).not.toContain("[min=");
+    expect(localFrontendBrief(request, "vite_react_ts", "build", false)!.message).not.toContain("min={");
+  }
+  expect(projectTests("Saisir des entiers non négatifs")).toContain('[min="0"]');
+  expect(projectTests("Saisir des entiers strictement positifs")).toContain('[min="1"]');
+});
