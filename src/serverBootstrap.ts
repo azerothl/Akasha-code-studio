@@ -48,6 +48,7 @@ try{
  }
  assert(res?.ok,"GET / attendu sur PORT, reçu "+(res?.status ?? "aucune réponse")+". Vérifier req.method et server.listen sur le résultat de createServer.");
  const html=await res.text();
+ assert(!html.trim().startsWith("<<") && !html.trim().endsWith(">>"),"Supprimer les délimiteurs parasites << et >> autour du document HTML");
  assert.match(html,/<(?:html|body|main|form|div)\\b/i);
  const markup=html.replace(/<script\\b[^>]*>[\\s\\S]*?<\\/script>/gi,"").replace(/<!--[\\s\\S]*?-->/g,"");
  assert.match(markup,/<form\\b[^>]*>(?:(?!<\\/form>)[\\s\\S])*?<input\\b/i,"GET / doit contenir un formulaire HTML avec champ input natif. Lire .value, éviter contenteditable.");
@@ -73,6 +74,7 @@ try{
     const del=await send("/items/"+encodeURIComponent(item.id),{method:"DELETE"});
     assert(del.ok,"DELETE /items/:id doit accepter un identifiant existant. Utiliser pathname.split('/').pop()");
     assert.deepEqual(await (await send("/items")).json(),rows,"La suppression doit retirer seulement la ligne créée");
+    // VALIDATION_PROBES
  }
  assert.equal(readFileSync(db).subarray(0,15).toString(),"SQLite format 3","Base SQLite attendue dans DB_PATH");
 }finally{
@@ -82,3 +84,23 @@ try{
 `
 };
 
+
+// Only enable rejection checks when the brief explicitly requests them.
+// No input from the brief is interpolated into executable JavaScript.
+export function serverProjectFiles(brief: string): Record<string,string> {
+  const cases: {name:string,qty:number}[] = [];
+  if (/refus(?:e|er)? (?:des |les )?noms? vides?|rejet(?:te)? (?:des |les )?noms? vides?/i.test(brief)) {
+    cases.push({name:"   ",qty:2});
+  }
+  if (/(?:refus(?:e|er)?|rejet(?:te)?)[^.!?\n]{0,60}\bfractions?\b/i.test(brief)) {
+    cases.push({name:"StudioFraction",qty:2.5});
+  }
+  if (!cases.length) return serverFiles;
+  const checks = `for(const payload of ${JSON.stringify(cases)}){
+      const bad=await send("/items",{method:"POST",headers,body:JSON.stringify(payload)});
+      assert(bad.status>=400 && bad.status<500,"Saisie interdite acceptée ou erreur serveur : "+JSON.stringify(payload)+". Vérifier trim et Number.isSafeInteger avant conversion.");
+      assert.deepEqual(await (await send("/items")).json(),rows,"Une saisie refusée doit laisser la base inchangée");
+    }`;
+  const smoke = serverFiles["smoke.test.mjs"].replace("// VALIDATION_PROBES", checks);
+  return {...serverFiles,"smoke.test.mjs":smoke};
+}

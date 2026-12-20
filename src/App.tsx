@@ -1,6 +1,6 @@
 import { checklistView } from "./checklistView";
 import { entryForm } from './entryForm';
-import { serverAcceptance, serverObjective, serverFiles } from "./serverBootstrap";
+import { serverAcceptance, serverObjective, serverProjectFiles } from "./serverBootstrap";
 import { isBudgetLedger, isChecklist, reviewDescription, versionedBrief } from "./projectBootstrap";
 import { readyForReview, baseStyles, persistentStateHook, projectTests, frontendAcceptance, frontendIssues, localFrontendBrief, planningInstructions } from "./projectBootstrap";
 import { StudioPreviewPane } from "./studioPreviewPane";
@@ -792,6 +792,7 @@ export default function App() {
         }
         if (request.server) {
           const files = await api.listFiles(request.projectId);
+          const serverFiles = serverProjectFiles(request.server);
           if (Object.keys(serverFiles).some(path => files.includes(path))) throw Error("Fichiers serveur déjà présents");
           for (const [path, content] of Object.entries(serverFiles)) await api.writeRawFile(request.projectId,path,content);
         }
