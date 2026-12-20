@@ -223,3 +223,11 @@ it("keeps integer input checks when only the output uses decimals", () => {
   expect(tests).toContain("Une fraction");
   expect(tests).toContain("Un nombre obligatoire vide");
 });
+
+it("keeps global aggregates independent of sorting and distinguishes magnitude from sign", () => {
+  const request = "Liste sans serveur. Trier par écart en valeur absolue. Filtrer sans modifier les totaux.";
+  const message = localFrontendBrief(request, "vite_react_ts", "build", false)!.message;
+  expect(message).toContain("collection complète avant filtre");
+  expect(message).toContain("Math.abs");
+  expect(message).not.toContain("calcule-le sur cette même liste");
+});

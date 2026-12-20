@@ -18,7 +18,7 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
   }
   const range = integerRange(summary);
   if (/(?:^|\s)(?:tri(?:er|é(?:e)?s?|s?)|sort(?:ed|ing)?|ordonn(?:er|é(?:e)?s?))(?=\s|[.,;]|$)/iu.test(text)) {
-    criteria.push("Tri demandé : construis la liste affichée par filtrage puis tri d’une copie selon la clé demandée, même sans filtre actif. Affiche cette liste triée. Vérifie deux ajouts dans l’ordre inverse et la suppression par id stable. Si un total visible est demandé, calcule-le sur cette même liste.");
+    criteria.push("Tri demandé : construis la liste affichée par filtrage puis tri d’une copie selon la clé demandée, même sans filtre actif. Affiche cette liste triée. Vérifie deux ajouts dans l’ordre inverse et la suppression par id stable. Pour les totaux, respecte la portée demandée (globale ou filtrée).");
   }
   if (/(historique|archiv|history)/i.test(summary) && !isChecklist(summary)) {
     criteria.push("Pour une archive groupée, garde un enregistrement par action dans un tableau de groupes {id, items: copie des lignes} sans aplatir ni remplacer les détails par un total. Rendu imbriqué : affiche chaque groupe et dans celui-ci CHAQUE ligne avec ses champs d’origine. Calcule les cumuls sur toutes les lignes. Interdis les groupes vides.");
@@ -28,6 +28,15 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
   }
   if (visibleZero(summary)) {
     criteria.push("État vide : garde le résumé et les valeurs calculées visibles dès le premier rendu et après suppression du dernier élément. Affiche zéro avec la précision demandée et protège toute division par zéro.");
+  }
+  if (/sans (?:changer|modifier|affecter)[^.]*totaux/i.test(summary)) {
+    criteria.push("Calcule tous les agrégats globaux sur la collection complète avant filtre. Le filtre ne change que les lignes affichées. Vérifie les totaux avec deux lignes distinctes avant et après filtrage.");
+  }
+  if (/valeur absolue/i.test(summary)) {
+    criteria.push("Conserve les différences signées par ligne. Pour chaque cumul demandé en valeur absolue, additionne les magnitudes positives avec Math.abs. Vérifie le signe du résultat final séparément des cumuls.");
+  }
+  if (/refuse[^.]*(?:sans |moins de |dépassement)/i.test(summary)) {
+    criteria.push("Traduis chaque refus en une condition avant insertion. Sans X ou moins de 1 X impose X >= 1 même si le total est positif. Vérifie aussi la capacité cumulée avant ajout et accepte sa borne exacte.");
   }
   if (requiresCheckbox(summary)) {
     criteria.push("Case demandée : utilise un input type=checkbox avec label accessible et checked contrôlé, pas un texte statique. Si le filtre doit persister, lie son booléen à usePersistentState<boolean>. Vérifie les deux états.");
@@ -511,6 +520,7 @@ export function reviewChecklist(description: string) {
     "Dans review_notes, groupe les numéros conformes et résume les preuves dans App.tsx en quelques phrases courtes. Pour tout manque, identifie le numéro et le défaut. Pour les listes, simule une ligne avec des valeurs distinctes et énumère ses sorties visibles. Des opérandes affichés ne prouvent pas que leur résultat est affiché. Distingue données par ligne, groupes et agrégats.",
     ...(/(?:^|\s)(?:tri(?:er|é(?:e)?s?|s?)|sort(?:ed|ing)?)(?=\s|[.,;]|$)/iu.test(description)
       ? ["Vérifie le tri avec deux insertions inversées."] : []),
+    "Avant tout verdict, simule un refus et deux ajouts avec des valeurs différentes puis une suppression. Contrôle les résultats par ligne, les bornes, le signe et la portée des cumuls. Les tests de montage ou d’ajout ne prouvent pas ces calculs. Identifie un contre-exemple chiffré si le résultat est faux.",
     "Seules les exigences numérotées ci-dessus sont obligatoires. Pour refuser, cite littéralement la phrase demandée, ce qui est observé et un contre-exemple reproductible. Écarte les préférences et exigences non demandées. N’exige pas de tests supplémentaires comme condition de validation. Distingue limite de couverture et défaut de réalisation.",
     "Vérifie le chemin de soumission réel avant de déclarer un défaut. Un input number dans un form validé nativement a un pas de 1 par défaut, relatif à min. Ne recommande pas de tronquer une saisie invalide. Cite la portée réelle de studio-startup.test.tsx. Ne confonds pas absence de couverture et défaut prouvé.",
   ];
