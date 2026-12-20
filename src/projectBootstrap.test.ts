@@ -224,6 +224,13 @@ it("keeps integer input checks when only the output uses decimals", () => {
   expect(tests).toContain("Un nombre obligatoire vide");
 });
 
+it("distinguishes a requested line count from the monetary value", () => {
+  const prompt = (line: string) => localFrontendBrief("Application sans serveur. Formulaire Nom, A et B entiers, bouton Ajouter. Liste chaque groupe avec " + line + " et bouton Supprimer.", "vite_react_ts", "build", false)!.message;
+  expect(prompt("effectif et montant")).toContain("somme des deux quantités");
+  expect(prompt("nombre d’objets et montant")).toContain("somme des deux quantités");
+  expect(prompt("montant")).not.toContain("somme des deux quantités");
+});
+
 it("keeps the precision of results independent of integer input constraints", () => {
   const prompt = (kind: string) => localFrontendBrief("Application sans serveur. Formulaire Nom, A et B " + kind + ", bouton Ajouter. Affiche la moyenne à deux décimales.", "vite_react_ts", "build", false)!.message;
   expect(prompt("entiers")).toContain("step='1'");

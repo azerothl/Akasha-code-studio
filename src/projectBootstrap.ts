@@ -41,6 +41,9 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
   if (/refuse[^.]*(?:sans |moins de |dépassement)/i.test(summary)) {
     criteria.push("Traduis chaque refus en une condition avant insertion. Sans X ou moins de 1 X impose X >= 1 même si le total est positif. Vérifie aussi la capacité cumulée avant ajout et accepte sa borne exacte.");
   }
+  if (integerGroup(summary) && /(?:liste|affiche) chaque [^.]*? avec (?:un |le |l['’])?(?:effectif|nombre (?:de |d['’])|quantité totale)[^.]*montant/iu.test(summary)) {
+    criteria.push("Pour chaque ligne, affiche séparément le nombre total demandé (somme des deux quantités) et son montant. Vérifie que le JSX de la ligne montre leur somme même si les deux quantités sont déjà visibles.");
+  }
   if (requiresCheckbox(summary)) {
     criteria.push("Case demandée : utilise un input type=checkbox avec label accessible et checked contrôlé, pas un texte statique. Si le filtre doit persister, lie son booléen à usePersistentState<boolean>. Vérifie les deux états.");
   }
