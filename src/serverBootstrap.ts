@@ -14,7 +14,7 @@ export function serverObjective(summary: string) {
     "SQLite synchrone new DatabaseSync(process.env.DB_PATH || './data.sqlite'). Crée les tables au démarrage avec db.exec. Utilise db.prepare(sql).all/get/run avec paramètres positionnels. Pas de callback ni de Promise SQLite.",
     "GET / sert une interface HTML française avec formulaire, libellés, Ajouter et Supprimer. Déclare une fonction client() autonome sans jamais la lancer côté Node. Insère dans le HTML la chaîne '<script>(' + client.toString() + ')()</script>'. Toutes les références à document ou window restent dans la fonction. Utilise des chaînes simples et la concaténation, évite les backticks échappés. Sers un <form> contenant des <input> natifs et un seul bouton submit. Lis les champs via .value, jamais contenteditable. Utilise textContent uniquement pour afficher du texte, fetch pour le JSON. Recharge la liste et les totaux après chaque mutation.",
     "Avant de répondre, simule deux insertions dans les deux ordres, la limite exacte, un dépassement et une suppression. Distingue les sous-ensembles du total pour ne jamais les compter deux fois. Pour des intervalles, vérifie les deux sens de chevauchement et les bornes adjacentes. Vérifie que chaque valeur demandée apparaît explicitement dans le DOM, au niveau de chaque ligne ou du récapitulatif selon la demande.",
-    "GET /items retourne un tableau JSON avec id, name, qty (si quantité) et résultats par ligne calculés uniquement côté serveur. POST /items reçoit un objet JSON. DELETE /items/:id extrait pathname.split('/').pop(). Réponds 4xx sur JSON invalide (try/catch) ou saisie refusée.",
+    "GET /items retourne un tableau JSON avec id, name, qty (si quantité) et résultats par ligne calculés uniquement côté serveur. POST /items reçoit un objet JSON. Les quantités numériques doivent être des nombres JSON, y compris depuis le navigateur (input.valueAsNumber). Refuse côté serveur les nombres transmis comme chaînes avec HTTP 400, sans conversion implicite. DELETE /items/:id extrait pathname.split('/').pop(). Réponds 4xx sur JSON invalide (try/catch) ou saisie refusée.",
     "Valide côté serveur avant insertion. Nettoie les noms, vérifie les contraintes demandées, Number.isSafeInteger pour tout entier, lower(name) pour unicité insensible à la casse. Pour chaque agrégat SQLite utilise un alias explicite, par exemple SELECT COALESCE(SUM(qty),0) AS total puis .get().total pour les plafonds globaux.",
   ].join("\n");
 }
@@ -74,6 +74,11 @@ try{
     const del=await send("/items/"+encodeURIComponent(item.id),{method:"DELETE"});
     assert(del.ok,"DELETE /items/:id doit accepter un identifiant existant. Utiliser pathname.split('/').pop()");
     assert.deepEqual(await (await send("/items")).json(),rows,"La suppression doit retirer seulement la ligne créée");
+    if(typeof item.qty==="number"){
+      const typed=await send("/items",{method:"POST",headers,body:JSON.stringify({name:"StudioText",qty:"2"})});
+      assert(typed.status>=400 && typed.status<500,"Exiger une quantité de type number côté serveur avant toute addition et utiliser input.valueAsNumber dans le navigateur.");
+      assert.deepEqual(await (await send("/items")).json(),rows,"Une chaîne numérique ne doit pas créer de ligne");
+    }
     // VALIDATION_PROBES
  }
  assert.equal(readFileSync(db).subarray(0,15).toString(),"SQLite format 3","Base SQLite attendue dans DB_PATH");
