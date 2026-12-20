@@ -1,5 +1,6 @@
 import { checklistView } from "./checklistView";
 import { entryForm } from './entryForm';
+import { serverAcceptance, serverObjective, serverFiles } from "./serverBootstrap";
 import { isBudgetLedger, isChecklist, reviewDescription, versionedBrief } from "./projectBootstrap";
 import { readyForReview, baseStyles, persistentStateHook, projectTests, frontendAcceptance, frontendIssues, localFrontendBrief, planningInstructions } from "./projectBootstrap";
 import { StudioPreviewPane } from "./studioPreviewPane";
@@ -334,6 +335,7 @@ export default function App() {
     projectId: string;
     name: string;
     message: string;
+    server?: string;
     brief?: ReturnType<typeof localFrontendBrief>;
     limits: Pick<typeof executionOptions, "cycles" | "seconds" | "tokens">;
     model?: { provider: string; model: string };
@@ -788,19 +790,29 @@ export default function App() {
             await api.writeRawFile(request.projectId, path, projectTests(request.brief.ticket.description));
           }
         }
+        if (request.server) {
+          const files = await api.listFiles(request.projectId);
+          if (Object.keys(serverFiles).some(path => files.includes(path))) throw Error("Fichiers serveur déjà présents");
+          for (const [path, content] of Object.entries(serverFiles)) await api.writeRawFile(request.projectId,path,content);
+        }
+        const acceptance = request.server ? serverAcceptance : frontendAcceptance;
         const direct = request.brief?.phased ? undefined : request.brief;
-        const objective = direct && !isChecklist(direct.ticket.description)
+        const objective = request.server ? serverObjective(request.server) : direct && !isChecklist(direct.ticket.description)
           ? await versionedBrief(direct.message, await api.readRawFile(request.projectId, "src/App.tsx").then(file => file.content).catch(() => undefined))
           : direct?.message;
-        const catalog = direct ? await api.getStudioExecutionCatalog().catch(() => null) : null;
-        const goal = direct && catalog?.actions && catalog.goals ? {
+        const catalog = (request.server || direct) ? await api.getStudioExecutionCatalog().catch(() => null) : null;
+        const goal = (request.server || direct) && catalog?.actions && catalog.goals ? {
           objective: objective!,
-          criteria: frontendAcceptance,
+          criteria: acceptance,
           max_cycles: request.limits.cycles,
           max_seconds: request.limits.seconds,
           max_tokens: request.limits.tokens,
         } : undefined;
-        const ticket = direct
+        const ticket = request.server && goal ? await api.createStudioTicket(request.projectId,{
+          title:"Application serveur — "+request.server.slice(0,75),description:request.server,
+          assigned_agent:"studio_fullstack",creation_key:"bootstrap:node-sqlite",
+          acceptance_criteria:[{text:request.server},{text:"Vérifier server.mjs (interface HTML intégrée, HTTP et SQLite), package.json et smoke.test.mjs avec npm test."}]
+        }) : direct
           ? await api.createStudioTicket(request.projectId, {
               ...direct.ticket,
               ...(goal ? { assigned_agent: "studio_fullstack" } : {}),
@@ -809,7 +821,7 @@ export default function App() {
         const { task_id, studio_ticket_id } = await api.sendMessage({
           message: objective ?? [request.message, planningInstructions, ...(request.brief?.phased ? ["[Studio local par étapes v1]"] : [])].join("\n\n"),
           ...(goal ? { studio_action: "goal" as const, studio_goal: goal } : {}),
-          ...(ticket ? { studio_ticket_id: ticket.id, studio_acceptance_criteria: frontendAcceptance } : {}),
+          ...(ticket ? { studio_ticket_id: ticket.id, studio_acceptance_criteria: acceptance } : {}),
           ...(request.model ? { studio_model: request.model } : {}),
           studio_project_id: request.projectId,
           studio_assigned_agent: goal ? 'studio_fullstack' : ticket?.assigned_agent ?? "studio_project_manager",
@@ -1124,6 +1136,7 @@ export default function App() {
       const message = buildInitialProjectRequest(name, summary);
       setPendingProjectBootstrap({
         limits: executionOptions,
+        server: newStackPresetId==="node_sqlite" && codeMode!=="plan" && !Object.values(newStackAddons).some(items=>items.length) ? summary : undefined,
         brief: localFrontendBrief(summary, newStackPresetId, codeMode,
           newStackAddons.backend.length > 0 || newStackAddons.data.length > 0),
         projectId: p.id,

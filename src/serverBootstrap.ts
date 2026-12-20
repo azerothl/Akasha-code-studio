@@ -1,0 +1,81 @@
+import type {StudioAcceptancePayload} from "./api";
+
+export const serverAcceptance: StudioAcceptancePayload = {criteria:[
+  {id:"server",kind:"file_exists",path:"server.mjs",text:"Serveur présent"},
+  {id:"build",kind:"command_ok",argv:["npm","run","build"],text:"Compilation du module serveur"},
+  {id:"startup",kind:"command_ok",argv:["npm","test"],text:"Syntaxe, démarrage HTTP et base SQLite sur disque"}
+]};
+
+export function serverObjective(summary: string) {
+  return [
+    summary,
+    "Écris seulement server.mjs en Node.js ESM, moins de 8000 caractères. package.json et smoke.test.mjs existent déjà. Aucune dépendance externe.",
+    "Importe { createServer } de node:http et { DatabaseSync } de node:sqlite. Crée const server = createServer(async (req,res)=>{ ... }); puis server.listen(Number(process.env.PORT || 3000),'127.0.0.1'). La méthode vient de req.method, le chemin de new URL(req.url,'http://localhost').pathname.",
+    "SQLite synchrone new DatabaseSync(process.env.DB_PATH || './data.sqlite'). Crée les tables au démarrage avec db.exec. Utilise db.prepare(sql).all/get/run avec paramètres positionnels. Pas de callback ni de Promise SQLite.",
+    "GET / sert une interface HTML française avec formulaire, libellés, Ajouter et Supprimer. Écris le script client dans une fonction autonome insérée via sa méthode toString() pour éviter les erreurs d’échappement. Utilise textContent pour les entrées utilisateur et fetch JSON. Recharge la liste et les totaux après chaque mutation.",
+    "GET /items retourne un tableau JSON avec id, name, qty (si quantité) et résultats par ligne calculés uniquement côté serveur. POST /items reçoit un objet JSON. DELETE /items/:id extrait pathname.split('/').pop(). Réponds 4xx sur JSON invalide (try/catch) ou saisie refusée.",
+    "Valide côté serveur avant insertion. Nettoie les noms, vérifie les contraintes demandées, Number.isSafeInteger pour tout entier, lower(name) pour unicité insensible à la casse, SUM sur toutes les lignes pour plafonds globaux.",
+  ].join("\n");
+}
+
+export const serverFiles:Record<string,string>={
+ "package.json": JSON.stringify({private:true,type:"module",scripts:{build:"node --check server.mjs",start:"node server.mjs",test:"node --check server.mjs && node smoke.test.mjs"}},null,2),
+ "server.mjs":"// Point d’entrée HTTP à implémenter.\n",
+ "smoke.test.mjs":`import {fileURLToPath} from 'node:url';
+import {Script} from "node:vm";
+import {spawn} from "node:child_process";
+import {mkdtempSync,readFileSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {setTimeout as wait} from "node:timers/promises";
+import {once} from "node:events";
+import {createServer} from "node:net";
+import assert from "node:assert/strict";
+const socket=createServer().listen(0,"127.0.0.1");
+await once(socket,"listening");
+const port=socket.address().port;
+await new Promise(resolve=>socket.close(resolve));
+const cwd=mkdtempSync(join(tmpdir(),"studio-server-"));
+const db=join(cwd,"test.sqlite");
+const child=spawn(process.execPath,[fileURLToPath(new URL("./server.mjs",import.meta.url))],{cwd,windowsHide:true,stdio:"inherit",env:{...process.env,PORT:String(port),DB_PATH:db}});
+try{
+ const base="http://127.0.0.1:"+port;
+ let res;
+ for(let i=0;i<50 && child.exitCode===null;i++){
+   await wait(100);
+   try{res=await fetch(base,{signal:AbortSignal.timeout(1000)});break}catch{}
+ }
+ assert(res?.ok,"GET / attendu sur PORT, reçu "+(res?.status ?? "aucune réponse")+". Vérifier req.method et server.listen sur le résultat de createServer.");
+ const html=await res.text();
+ assert.match(html,/<(?:html|body|main|form|div)\\b/i);
+ for(const match of html.matchAll(/<script\\s*>([\\s\\S]*?)<\\/script>/gi)){
+   new Script(match[1],{filename:"interface.js"});
+ }
+ const list=await fetch(base+"/items",{signal:AbortSignal.timeout(3000)});
+ const rows=await list.json();
+ assert(list.ok && Array.isArray(rows),"GET /items doit répondre par un tableau JSON");
+ const invalid=await fetch(base+"/items",{method:"POST",headers:{"Content-Type":"application/json"},body:"{",signal:AbortSignal.timeout(3000)});
+ assert(invalid.status >= 400 && invalid.status < 500,"Une requête JSON mal formée doit renvoyer une erreur 4xx");
+ assert.deepEqual(await (await fetch(base+"/items",{signal:AbortSignal.timeout(3000)})).json(),rows,"Une requête invalide ne doit pas modifier la liste");
+ // A minimal payload is not valid for every domain. Exercise round-trip
+ // consistency whenever accepted. A clean client refusal is also legitimate.
+ const headers={"Content-Type":"application/json"};
+ const send=(path,init={})=>fetch(base+path,{...init,signal:AbortSignal.timeout(3000)});
+ const add=await send("/items",{method:"POST",headers,body:JSON.stringify({name:"StudioProbe",qty:2})});
+ assert(add.ok || (add.status>=400 && add.status<500),"POST /items ne doit pas échouer en erreur serveur");
+ if(add.ok){
+    const after=await (await send("/items")).json();
+    const item=after.find(row=>row.name==="StudioProbe");
+    assert(after.length===rows.length+1 && item && item.id!=null,"Une création acceptée doit apparaître dans GET /items avec id et name");
+    const del=await send("/items/"+encodeURIComponent(item.id),{method:"DELETE"});
+    assert(del.ok,"DELETE /items/:id doit accepter un identifiant existant. Utiliser pathname.split('/').pop()");
+    assert.deepEqual(await (await send("/items")).json(),rows,"La suppression doit retirer seulement la ligne créée");
+ }
+ assert.equal(readFileSync(db).subarray(0,15).toString(),"SQLite format 3","Base SQLite attendue dans DB_PATH");
+}finally{
+ if(child.exitCode===null){const end=once(child,"exit");child.kill();await end}
+ rmSync(cwd,{recursive:true,force:true});
+}
+`
+};
+

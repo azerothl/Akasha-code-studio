@@ -36,6 +36,11 @@ API : JSON si exposition HTTP ; tests table-driven pour le cœur métier.`,
 Binaire ou lib : structure idiomatique, tests unitaires ciblés.`,
   },
   {
+    id: "node_sqlite",
+    label: "Node.js · SQLite",
+    text: "Serveur Node.js 22.13+ et SQLite intégrée, interface HTML servie sur la même origine.",
+  },
+  {
     id: "node_express",
     label: "Node.js · Express",
     text: `Backend : Node.js LTS, Express, validation (zod ou équivalent), réponses JSON homogènes.
