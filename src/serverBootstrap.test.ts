@@ -14,3 +14,11 @@ it("checks both startup and syntax using the shipped scripts", () => {
   expect(scripts.test).toContain("node smoke.test.mjs");
   expect(serverAcceptance.criteria.map(c => c.id)).toEqual(["server","build","startup"]);
 });
+
+it("tracks the server file without issuing prose DELETE commands", () => {
+  const objective = serverObjective("Application HTTP");
+  expect(objective).toContain("Écris seulement server.mjs");
+  expect(objective).toContain("DELETE /items/:id");
+  expect(objective).not.toMatch(/\bDELETE\s+[^/]/);
+  expect(objective).toContain("req.method");
+});
