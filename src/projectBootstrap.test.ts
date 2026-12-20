@@ -303,3 +303,16 @@ it("does not invent a bound for an unrelated integer or an ambiguous group", () 
   expect(projectTests("Saisir des entiers non négatifs")).toContain('[min="0"]');
   expect(projectTests("Saisir des entiers strictement positifs")).toContain('[min="1"]');
 });
+
+it("binds different minima to the declared fields of one integer group", () => {
+  const request = "Formulaire Nom, Hauteur, Largeur et Marge en nombres entiers obligatoires, bouton Ajouter. Refuse les marges négatives, hauteur non positive, largeur non positive et marge négative. Liste avec bouton Supprimer. Conserve via localStorage.";
+  const message = localFrontendBrief(request,"vite_react_ts","build",false)!.message;
+  expect(message).toContain("hauteur >= 1");
+  expect(message).toContain("largeur >= 1");
+  expect(message).toContain("marge >= 0");
+  expect(message).not.toContain("min={0}");
+  const checks=projectTests(request);
+  expect(checks).toContain('"index":2,"subject":"marge","min":0');
+  expect(checks).toContain('String(min-1)');
+  expect(checks).toContain('interact.change(measures[index]');
+});

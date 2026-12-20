@@ -51,6 +51,11 @@ export function localFrontendBrief(summary: string, preset: string, mode: Studio
     criteria.push("Case demandée : utilise un input type=checkbox avec label accessible et checked contrôlé, pas un texte statique. Si le filtre doit persister, lie son booléen à usePersistentState<boolean>. Vérifie les deux états.");
   }
   const minimum = integerMinimum(summary);
+  const mixed = mixedIntegerBounds(summary);
+  if (!range && mixed.length) {
+    criteria.push("Respecte séparément les bornes inclusives des champs entiers. " + mixed.map(f =>
+      f.subject + " >= " + f.min + (f.min === 0 ? " (zéro autorisé)" : " (zéro interdit)")).join(", ") + ". Les valeurs de chaque champ doivent être des entiers sûrs.");
+  }
   if (!range && minimum !== undefined && !isChecklist(summary) && !isBudgetLedger(summary)) {
     const condition = minimum === 0 ? ">= 0 (zéro autorisé)" : "> 0";
     criteria.push(`Pour la saisie entière concernée, form onSubmit avec bouton type="submit", input type="number" min={${minimum}} step={1} required. Avant mutation : Number puis Number.isSafeInteger et ${condition}. Ne tronque jamais via parseInt. Les champs décimaux gardent leurs propres bornes et leur propre step.`);
@@ -491,6 +496,7 @@ test("ajout visible et persistant après remontage", () => {
       expect(view.container.textContent, "Un nombre obligatoire vide doit bloquer l’ajout avant conversion en zéro").not.toMatch(/Exemple[0-9]/i);
       interact.change(numberField, {target:{value:previous}});
     }` : ""}
+    ${mixedBoundaryChecks(summary)}
     interact.click(button!);
     expect(view.container.textContent).toMatch(/Exemple[0-9]/i);
     checkDisplay(view.container);
@@ -544,7 +550,49 @@ import { act } from "@testing-library/react";
 
 // Bind a lower bound to the integer field or an explicit rule for all
 // numbers. In a mixed form, a neighbouring decimal can have another sign rule.
+// A plural declaration can cover several integer inputs whose lower
+// bounds differ. Only bind explicit, unambiguous names in the form.
+function mixedIntegerBounds(summary: string) {
+  if (!integerGroup(summary)) return [];
+  const text = summary.normalize("NFC").toLowerCase();
+  const form = text.match(/formulaire (?:nom|titre|libellé)[, ]+([^.]+?)\s*,?\s*bouton/u)?.[1];
+  if (!form) return [];
+  const inputs: string[][] = form.split(/,\s*| et /u).map(input => input.match(/\p{L}+/gu) ?? []);
+  const bounds = new Map<number, { index: number; subject: string; min: number }>();
+  for (const [rule] of text.matchAll(/\b(?:refus|rejet|interdi)\p{L}*[^.;!?]*/gu)) {
+    for (const [,subject,condition] of rule.matchAll(/(\p{L}+)\s+(non[- ]positi(?:fs?|ves?)|négati(?:fs?|ves?))\b/gu)) {
+      const match = inputs.flatMap((words,i) => words.includes(subject) ? [i] : []);
+      if (match.length !== 1) continue;
+      const index = match[0], min = condition.startsWith("non") ? 1 : 0;
+      if (bounds.has(index) && bounds.get(index)?.min !== min) return [];
+      bounds.set(index, {index, subject, min});
+    }
+  }
+  const fields = [...bounds.values()];
+  return new Set(fields.map(f => f.min)).size === 2 ? fields : [];
+}
+
+function mixedBoundaryChecks(summary: string) {
+  const fields = mixedIntegerBounds(summary);
+  if (!fields.length) return "";
+  return `
+    const measures = Array.from(scope.querySelectorAll<HTMLInputElement>('input[type=number]'));
+    for (const {index,subject,min} of ${JSON.stringify(fields)}) {
+      const field = measures[index];
+      expect(field, subject).toBeDefined();
+      const previous = field.value;
+      interact.change(field, {target:{value:String(min-1)}});
+      interact.click(button!);
+      expect(view.container.textContent, subject + " hors limite").not.toMatch(/Exemple[0-9]/i);
+      interact.change(field, {target:{value:previous}});
+    }
+    for (const {index,min} of ${JSON.stringify(fields)}) {
+      if (min === 0) interact.change(measures[index], {target:{value:"0"}});
+    }`;
+}
+
 function integerMinimum(summary: string): 0 | 1 | undefined {
+  if (mixedIntegerBounds(summary).length) return;
   const text = summary.normalize("NFC").toLowerCase();
   const integer = /\b(?:entiers?|entières?|integers?)\b/u;
   if (!integer.test(text) || !/\b(?:formulaire|saisir|saisie|entrer|input|enter|form)\b/u.test(text)) return;
