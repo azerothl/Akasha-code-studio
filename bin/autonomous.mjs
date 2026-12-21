@@ -23,16 +23,58 @@ const planSchema = obj({
   files: list(obj({ path: str, job: str, depends: list(str), check: str })),
   acceptance: list(str),
 });
+export async function collectCompletion(body) {
+  let pending = "",
+    content = "";
+  for await (const chunk of body.pipeThrough(new TextDecoderStream())) {
+    pending += chunk;
+    const records = pending.split("\n");
+    pending = records.pop();
+    for (const line of records) {
+      if (!line.trim()) continue;
+      const event = JSON.parse(line);
+      if (event.error) throw Error(event.error);
+      content += event.message?.content ?? "";
+      if (event.done_reason === "length")
+        throw Error("Generation truncated, no candidate accepted");
+      if (event.done) return content;
+    }
+  }
+  throw Error("Incomplete Ollama stream");
+}
 async function ask(prompt, format, limit = 5000) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await completion(prompt, format, limit);
+    } catch (e) {
+      if (
+        attempt ||
+        !/fetch failed|timed out|Incomplete Ollama|CUDA error|runner process|terminated/i.test(
+          e.message,
+        )
+      )
+        throw e;
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
+  }
+}
+async function completion(prompt, format, limit) {
   const response = await fetch("http://127.0.0.1:11434/api/chat", {
     method: "POST",
-    signal: AbortSignal.timeout(240000),
+    signal: AbortSignal.timeout(900000),
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       model,
-      stream: false,
+      stream: true,
       think: "low",
-      options: { num_ctx: 24576, num_predict: limit, temperature: 0.15 },
+      options: {
+        num_ctx: 24576,
+        num_predict: limit,
+        temperature: 0.15,
+        ...(/^\d{1,3}$/.test(process.env.STUDIO_GPU_LAYERS || "")
+          ? { num_gpu: Number(process.env.STUDIO_GPU_LAYERS) }
+          : {}),
+      },
       messages: [
         {
           role: "system",
@@ -52,10 +94,7 @@ async function ask(prompt, format, limit = 5000) {
     }),
   });
   if (!response.ok) throw Error(await response.text());
-  const data = await response.json();
-  if (data.done_reason === "length")
-    throw Error("Generation truncated, no candidate accepted");
-  const text = data.message.content
+  const text = (await collectCompletion(response.body))
     .trim()
     .replace(/^\x60{3}[^\n]*\n/, "")
     .replace(/\n\x60{3}$/, "");
@@ -208,11 +247,63 @@ export function verify(plan, files, test) {
 }
 const context = (d) => JSON.stringify({ brief: d.brief, plan: d.plan });
 function log(d, file, kind, detail) {
+  process.send?.({
+    kind,
+    step: Object.keys(d.accepted).length,
+    total: d.plan.files.length,
+  });
   d.events.push({ time: new Date().toISOString(), kind, detail });
   save(file, d);
   console.log(kind, String(detail).slice(0, 125));
 }
 async function generate(d, file) {
+  // Draft related modules together so both sides use the same signatures.
+  if (!Object.keys(d.accepted).length && d.plan.files.length > 1) {
+    try {
+      const bundle = await ask(
+        `Implement the COMPLETE small web application. Use only the runtime standard library and SQLite, no pip or npm, port 8080, GET / serves usable French UI. Honor exact contracts, use slow salted password hashing, session cookies, ownership and atomic state checks. Preserve every requirement. Make every endpoint work for JSON clients AND browsers. Ensure consistent imports, handler names, table columns, status codes, forms, and start command across modules. No placeholders. Each planned file must appear exactly once. Output only blocks starting with FILE followed by a space and exact relative path, then newline then literal source, ending with END_FILE on a line alone.\n${context(d)}`,
+        undefined,
+        10500,
+      );
+      const files = Object.fromEntries(
+        [
+          ...bundle.matchAll(/^FILE ([^\r\n]+)\r?\n([\s\S]*?)^END_FILE\s*$/gm),
+        ].map((m) => [m[1], m[2]]),
+      );
+      if (d.plan.files.every((f) => files[f.path]?.trim())) {
+        const draft = Object.fromEntries(
+          d.plan.files.map((f) => [f.path, files[f.path]]),
+        );
+        const error = checkDraft(d.plan, draft);
+        if (!error) {
+          d.accepted = draft;
+          log(d, file, "checked", Object.keys(draft).join(", "));
+          return;
+        }
+        log(d, file, "rejected", error);
+        const changes = await jointRepair(
+          { ...d, accepted: draft },
+          error,
+          "Initial assembly. Fix only the broken interfaces or incomplete modules.",
+        );
+        const corrected = transaction(draft, changes);
+        const remaining = checkDraft(d.plan, corrected);
+        if (!remaining) {
+          d.accepted = corrected;
+          log(
+            d,
+            file,
+            "checked",
+            "Repaired assembly: " + changes.map((c) => c.path).join(", "),
+          );
+          return;
+        }
+        log(d, file, "rejected", remaining);
+      }
+    } catch (error) {
+      log(d, file, "rejected", error.message);
+    }
+  }
   for (const f of d.plan.files) {
     if (Object.hasOwn(d.accepted, f.path)) continue;
     let fault = "";
@@ -223,7 +314,7 @@ async function generate(d, file) {
         7500,
       );
       const candidate = { ...d.accepted, [f.path]: code };
-      fault = verify(d.plan, candidate);
+      fault = checkDraft(d.plan, candidate);
       if (!fault) {
         d.accepted = candidate;
         log(d, file, "checked", f.path);
@@ -235,6 +326,20 @@ async function generate(d, file) {
   }
 }
 
+function checkDraft(plan, files) {
+  for (const [name, source] of Object.entries(files)) {
+    if (
+      /^(?:#|\/\/|<!--).*\b(?:placeholder|todo|not implemented)\b.*$/i.test(
+        source.trim(),
+      )
+    )
+      return (
+        name +
+        " is a placeholder. Implement its full responsibility and connect it to the entry point."
+      );
+  }
+  return verify(plan, files);
+}
 export function units(files) {
   const blocks = [];
   for (const [path, body] of Object.entries(files)) {
@@ -269,6 +374,37 @@ export function units(files) {
   }
   return blocks;
 }
+export function failedHandler(blocks, failure) {
+  const req = failure
+    .split(/passed:[^\n]*/)
+    .at(-1)
+    .match(
+      /^(?:Malformed HTTP headers on )?(GET|POST|PUT|DELETE|PATCH) (\/[^:\s]*)(?: \d{3}|:)/m,
+    );
+  if (!req) return;
+  const matches = blocks.filter(
+    (b) =>
+      b.signature.startsWith("def do_" + req[1] + "(") &&
+      b.before.includes(req[2]),
+  );
+  if (matches.length !== 1) return;
+  const handler = matches[0];
+  const lines = handler.before.split("\n");
+  const branch = lines.findIndex(
+    (line) =>
+      line.includes('"' + req[2] + '"') || line.includes("'" + req[2] + "'"),
+  );
+  if (branch < 0) return;
+  const call = lines[branch + 1]?.match(/^\s*(?:return )?self\.(\w+)\(\)\s*$/);
+  const targets =
+    call &&
+    blocks.filter(
+      (b) =>
+        b.path === handler.path &&
+        b.signature.startsWith("def " + call[1] + "("),
+    );
+  return targets?.length === 1 ? targets[0] : handler;
+}
 async function scopedRepair(d, failure, hint) {
   const active = JSON.parse(source(d));
   const blocks = units(active);
@@ -287,7 +423,22 @@ async function scopedRepair(d, failure, hint) {
           .join(" "),
     )
     .join("\n");
-  const missing = failure.match(/(GET|POST|PUT|DELETE|PATCH) (\/\S+) 404/);
+  // Expected negative checks also emit 404. Only consider the last request
+  // if it was not followed by a passing assertion or a browser probe.
+  const browserPath = failure.match(
+    /Browser GET (\/\S*) with Accept text\/html returned/,
+  )?.[1];
+  const renderer =
+    browserPath &&
+    blocks.find(
+      (b) => b.before.includes(browserPath) && /href=/.test(b.before),
+    );
+  const missing =
+    !browserPath &&
+    failure
+      .split(/passed:[^\n]*/)
+      .at(-1)
+      .match(/(GET|POST|PUT|DELETE|PATCH) (\/\S*) 404/);
   const trace = [
     ...failure.matchAll(/File "\/tmp\/work\/([^"]+)", line (\d+)/g),
   ].reverse();
@@ -339,14 +490,16 @@ ${failure.slice(-600)}`,
     }
   }
   const headerWriter =
-    failure.includes("BadStatusLine") &&
+    /BadStatusLine|Malformed HTTP headers/.test(failure) &&
     blocks.find(
       (b) =>
         b.before.includes("send_header(") && b.before.includes("Set-Cookie"),
     );
   const dispatch =
+    renderer ||
     implicated ||
     headerWriter ||
+    (!missing && failedHandler(blocks, failure)) ||
     (missing &&
       blocks
         .filter(
@@ -386,7 +539,12 @@ ${failure.slice(-600)}`,
     return { path, start: block.start + at, end: block.start + at, after };
   }
   const response = await ask(
-    `Return only the complete fixed Python function starting at ${signature} with identical signature. Preserve every unrelated branch, validation and permission. Match the actual framework. Implement the smallest fix to the LAST failure, do not edit tests. For missing browser forms add the actual HTML with named inputs and POST action. For plain forms respond with a redirect for Accept: text/html while retaining JSON API. For HTTP 404 ensure exact path dispatch, watch leading and trailing slashes.\n${context(d)}\nModule: ${path}\n${body}\nAvailable functions:\n${menu}\nPrevious failed attempt: ${hint.slice(-400)}\nFailure: ${failure}\nReturn ONLY this corrected function without markdown:\n${before}`,
+    (renderer
+      ? "Replace broken navigation with a complete inline French UI for every user operation using fetch with JSON against the already working routes. Use the actual request fields, methods and response shapes shown by the tests. Render untrusted data using textContent. Use a plain triple quoted string for scripts, avoid f-string brace errors. Tests: " +
+        d.test +
+        "\n"
+      : "") +
+      `Return only the complete fixed Python function starting at ${signature} with identical signature. Preserve every unrelated branch, validation and permission. Match the actual framework. Implement the smallest fix to the LAST failure, do not edit tests. For missing browser forms add the actual HTML with named inputs and POST action. For plain forms respond with a redirect for Accept: text/html while retaining JSON API. For HTTP 404 ensure exact path dispatch, watch leading and trailing slashes.\n${context(d)}\nModule: ${path}\n${body}\nAvailable functions:\n${menu}\nPrevious failed attempt: ${hint.slice(-400)}\nFailure: ${failure}\nReturn ONLY this corrected function without markdown:\n${before}`,
     undefined,
     5000,
   );
@@ -476,6 +634,23 @@ export function edit(files, patch) {
   )
     throw Error("Invalid edit scope");
   const old = files[patch.path];
+  // Some local models include diff additions in SEARCH. Only remove marked
+  // lines when the replacement actually contains them and the anchor is unique.
+  if (!old.includes(patch.before) && patch.path.endsWith(".py")) {
+    const lines = patch.before.split("\n");
+    const added = lines.filter((line) => /^\+ {2,}\S/.test(line));
+    const anchor = lines.filter((line) => !added.includes(line)).join("\n");
+    const replacement = patch.after.replace(/^\+(?= {2,}\S)/gm, "");
+    if (
+      added.length &&
+      anchor.trim() &&
+      anchor !== replacement &&
+      old.split(anchor).length === 2 &&
+      added.every((line) => replacement.split("\n").includes(line.slice(1)))
+    ) {
+      patch = { ...patch, before: anchor, after: replacement };
+    }
+  }
   if (patch.path.endsWith(".py") && !patch.before.includes("\n")) {
     const target = patch.before.trim();
     const matching = old.split("\n").filter((l) => l.trim() === target);
@@ -517,6 +692,99 @@ export function preserves(previous, current) {
     right = receipts(current);
   return left.every((step, i) => right[i] === step);
 }
+function routeEdit(files, patch, failure) {
+  const { path, before, after } = patch;
+  const last = failure.split(/passed:[^\n]*/).at(-1);
+  const request = [
+    ...last.matchAll(/^(GET|POST|PUT|DELETE|PATCH) (\/\S*) \d{3}$/gm),
+  ].at(-1);
+  if (
+    request &&
+    path?.endsWith(".py") &&
+    Object.hasOwn(files, path) &&
+    before?.trim() &&
+    !before.includes("\n") &&
+    typeof after === "string" &&
+    !after.includes("\n") &&
+    files[path].split(before.trim()).length > 2
+  ) {
+    const lines = files[path].split("\n"),
+      matches = [];
+    let method, branch;
+    for (const [i, line] of lines.entries()) {
+      if (!line.trim()) continue;
+      const def = line.match(/^\s*def do_(\w+)\(/);
+      const indent = line.search(/\S/);
+      if (method && indent <= method.indent) method = null;
+      if (def) method = { name: def[1], indent };
+      if (branch && indent <= branch.indent) branch = null;
+      const route = line.match(
+        /^\s*(?:el)?if (?:self\.)?path\s*==\s*(['"])(\/[^'"]*)\1\s*:\s*$/,
+      );
+      if (route) branch = { url: route[2], indent };
+      if (
+        method?.name === request[1] &&
+        branch?.url === request[2] &&
+        line.trim() === before.trim()
+      )
+        matches.push(i);
+    }
+    if (matches.length === 1) {
+      const i = matches[0];
+      return edit(files, {
+        path,
+        start: i + 1,
+        end: i + 1,
+        after: lines[i].match(/^\s*/)[0] + after.trim(),
+      });
+    }
+  }
+  return edit(files, patch);
+}
+export function transaction(files, changes, failure = "") {
+  if (!changes.length || changes.length > 6) throw Error("Invalid batch size");
+  let next = files;
+  for (const { path, before, after } of changes) {
+    if (typeof before !== "string" || typeof after !== "string")
+      throw Error("Incomplete replacement");
+    next = routeEdit(next, { path, before, after, block: true }, failure);
+  }
+  return next;
+}
+async function jointRepair(d, failure, hint) {
+  const response = await ask(
+    `Repair the failing contract across implementation files in a single transaction. Compare caller and callee signatures, imports, SQL fields, HTTP methods, exact path dispatch, session cookies and response formats. Use existing libraries only. Preserve authorization and the frozen tests. For form posts redirect on successful HTML requests and keep the JSON API. Match the exact existing syntax. No explanations. Return one to six small edits repeating this format for every affected file:
+FILE relative/path
+SEARCH
+unique verbatim source
+REPLACE
+corrected source
+END
+Plan: ${context(d)}
+Sources:\n${Object.entries(d.accepted)
+      .map(([name, body]) => name + "\n" + body)
+      .join("\n")}
+Checks: ${d.test}
+Previous failure: ${hint.slice(-400)}
+Actual failure: ${failure}`,
+    undefined,
+    4500,
+  );
+  return parseChanges(response);
+}
+export function parseChanges(response) {
+  const blocks = response.trim().split(/^END[ \t]*\r?$/m);
+  if (blocks.pop()?.trim()) throw Error("Incomplete transaction");
+  return blocks.map((block) => {
+    const m = block
+      .replace(/^\s+/, "")
+      .match(
+        /^FILE (\S+)\r?\nSEARCH\r?\n([\s\S]*?)\r?\nREPLACE\r?\n([\s\S]*)\r?\n$/,
+      );
+    if (!m) throw Error("Invalid edit block");
+    return { path: m[1], before: m[2], after: m[3] };
+  });
+}
 async function repair(d, file) {
   await suite(d, file);
   let failure = verify(d.plan, d.accepted, d.test);
@@ -528,10 +796,26 @@ async function repair(d, file) {
     .join("\n");
   for (let i = 0; failure && i < 6; i++) {
     let patch;
-    if (d.plan.runtime === "python3" && i % 3 !== 2) {
+    let changes;
+    if (
+      i % 2 === 0 &&
+      d.plan.files.length > 1 &&
+      !(
+        i === 0 &&
+        d.plan.runtime === "python3" &&
+        failure.includes("Browser GET ")
+      )
+    ) {
+      try {
+        changes = await jointRepair(d, failure, hint);
+      } catch (e) {
+        hint = e.message;
+      }
+    }
+    if (!changes && d.plan.runtime === "python3" && i % 3 !== 2) {
       patch = await scopedRepair(d, failure, hint);
     }
-    if (!patch) {
+    if (!patch && !changes) {
       const conflict =
         d.events
           .slice(-12)
@@ -572,12 +856,17 @@ FIX THIS LAST ERROR NOW: ${failure.slice(-350)}`,
     }
     let candidate;
     try {
-      candidate = edit(d.accepted, patch);
+      candidate = changes
+        ? transaction(d.accepted, changes, failure)
+        : routeEdit(d.accepted, patch, failure);
     } catch (e) {
       hint =
         e.message +
         " Previous match failed: " +
-        (patch.before ?? patch.after).slice(0, 200);
+        (patch?.before ?? patch?.after ?? JSON.stringify(changes)).slice(
+          0,
+          200,
+        );
       log(d, file, "invalid patch", hint);
       continue;
     }
@@ -594,18 +883,26 @@ FIX THIS LAST ERROR NOW: ${failure.slice(-350)}`,
       hint =
         hint.slice(-1000) +
         "\nRejected edit: " +
-        JSON.stringify(patch).slice(0, 600) +
+        JSON.stringify(changes ?? patch).slice(0, 600) +
         "\nNew failure: " +
         fault;
       log(d, file, "rollback", hint);
       continue;
     }
     d.history ??= [];
-    d.history.push({ path: patch.path, previous: d.accepted[patch.path] });
+    const paths = Object.keys(candidate).filter(
+      (p) => candidate[p] !== d.accepted[p],
+    );
+    for (const path of paths)
+      d.history.push({
+        path,
+        previous: d.accepted[path],
+        batch: d.events.length,
+      });
     d.accepted = candidate;
     failure = fault;
     hint = "";
-    log(d, file, "patch", patch.path + " " + (fault || "pass"));
+    log(d, file, "patch", paths.join(", ") + " " + (fault || "pass"));
   }
   if (failure) throw Error(failure);
   log(d, file, "verified", hash(JSON.stringify(d.accepted)));
@@ -652,8 +949,17 @@ function publish(d, file) {
   }
   log(d, file, "published", root);
 }
-export async function run(brief, file, name) {
+export async function run(brief, file, name, project) {
   const d = await init(brief, file);
+  if (project) {
+    if (
+      d.project &&
+      (d.project.id !== project.id || d.project.path !== project.path)
+    )
+      throw Error("Project mismatch");
+    d.project = project;
+    save(file, d);
+  }
   if (brief !== d.brief || model !== d.model)
     throw Error("Different brief or model. Choose a new state file.");
   validate(d.plan);
@@ -663,6 +969,11 @@ export async function run(brief, file, name) {
   if (suiteEvent && (!d.test || hash(d.test) !== suiteEvent.detail))
     throw Error("Verification suite changed since checkpoint");
   await register(d, file, name);
+  process.send?.({
+    kind: "generate",
+    step: Object.keys(d.accepted).length,
+    total: d.plan.files.length,
+  });
   await generate(d, file);
   const error = verify(d.plan, d.accepted);
   if (error) throw Error(error);

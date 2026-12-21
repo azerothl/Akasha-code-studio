@@ -6,6 +6,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { autonomous } from "./studio-jobs.mjs";
 
 if (process.argv[2] === "--autonomous") {
   const { main } = await import("./autonomous.mjs");
@@ -111,6 +112,8 @@ if (!fs.existsSync(path.join(dist, "index.html"))) {
 http
   .createServer((req, res) => {
     const url = req.url ?? "/";
+    if (url.startsWith("/api/autonomous/"))
+      return void autonomous(req, res, DAEMON_URL);
     if (url.startsWith("/api")) {
       proxyApi(req, res);
       return;

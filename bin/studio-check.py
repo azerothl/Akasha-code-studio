@@ -54,21 +54,28 @@ if data.get("test"):
         """import json,sys,urllib.request,urllib.error,http.cookiejar
 clients={}
 calls=[]
+class ApiRedirects(urllib.request.HTTPRedirectHandler):
+    # API checks need the original status. Browser probes follow redirects normally.
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        return None
+jars={}
 def request(actor,method,path,body=None):
     assert path.startswith('/') and not path.startswith('//')
-    op=clients.setdefault(actor,urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())))
+    jar=jars.setdefault(actor,http.cookiejar.CookieJar())
+    op=clients.setdefault(actor,urllib.request.build_opener(ApiRedirects(),urllib.request.HTTPCookieProcessor(jar)))
     req=urllib.request.Request('http://127.0.0.1:8080'+path,method=method,data=json.dumps(body).encode() if body is not None else None,headers={'Content-Type':'application/json','Accept':'application/json'})
     try:
         r=op.open(req,timeout=4)
     except urllib.error.HTTPError as error:
         r=error
+    assert not r.headers.defects, f'Malformed HTTP headers on {method} {path}: {r.headers.defects}. Check caller and response helpers together. Send exactly one status line before all headers, including Set-Cookie. Then end headers once before the body.'
     raw=r.read(1000000).decode()
     try:
         content=json.loads(raw)
     except ValueError:
         content=raw
     print(method,path,r.status,flush=True)
-    if method=='POST' and 200<=r.status<300: calls.append((actor,path,body))
+    if method=='POST' and (200<=r.status<300 or r.status in (301,302,303,307,308)): calls.append((actor,path,body))
     return r.status,content
 """
         + ast.unparse(Progress().visit(ast.parse(test)))
@@ -88,11 +95,15 @@ if sys.argv[1]=='fresh':
             url=dict(attrs).get('href','')
             if tag=='a' and url.startswith('/') and not url.startswith('//') and 'logout' not in url.lower():
                 urls.add(url)
+    clients={actor:urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar)) for actor,jar in jars.items()}
     clients['__anonymous_probe__']=urllib.request.build_opener()
     for client in clients.values():
         urls=set()
         def page(url):
-            r=client.open(urllib.request.Request('http://127.0.0.1:8080'+url,headers={'Accept':'text/html'}),timeout=4)
+            try:
+                r=client.open(urllib.request.Request('http://127.0.0.1:8080'+url,headers={'Accept':'text/html'}),timeout=4)
+            except urllib.error.HTTPError as error:
+                raise AssertionError(f'Browser GET {url} with Accept text/html returned {error.code}. Serve working HTML while preserving the JSON API.') from None
             assert 'text/html' in r.headers.get('Content-Type',''), 'Browser navigation should return HTML at '+url
             return r.read(1000000).decode()
         Links().feed(page('/'))
@@ -109,7 +120,11 @@ elif sys.argv[1]=='forms':
     for actor,path,body in calls:
         op=clients.setdefault(actor,urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())))
         req=urllib.request.Request('http://127.0.0.1:8080'+path,data=urllib.parse.urlencode(body or {}).encode(),headers={'Accept':'text/html'})
-        with op.open(req,timeout=4) as r:
+        try:
+            response=op.open(req,timeout=4)
+        except (OSError,urllib.error.URLError) as exc:
+            raise AssertionError(f'Browser form POST {path} (application/x-www-form-urlencoded, Accept text/html) failed: {exc}. Decode form fields as well as JSON and return HTML or redirect on success.') from None
+        with response as r:
             assert 'text/html' in r.headers.get('Content-Type',''), 'Form POST '+path+' returned raw data. Use a redirect or HTML for browsers. Keep JSON for API clients.'
             print('passed:form'+path,flush=True)
 else:

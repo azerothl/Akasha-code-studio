@@ -2,6 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   validate,
+  transaction,
+  parseChanges,
+  collectCompletion,
+  failedHandler,
   edit,
   preserves,
   verify,
@@ -13,6 +17,107 @@ const plan = {
   files: [{ path: "app.py", depends: [] }],
   acceptance: ["restart"],
 };
+test("caller and dependency are checked together without changing the snapshot", () => {
+  const files = {
+    "app.py": "from helpers import load",
+    "helpers.py": "def load(): return 1",
+  };
+  const changes = parseChanges(
+    "FILE helpers.py\nSEARCH\ndef load():\nREPLACE\ndef read():\nEND\nFILE app.py\nSEARCH\nimport load\nREPLACE\nimport read\nEND",
+  );
+  assert.match(verify(plan, transaction(files, changes.slice(0, 1))), /load/);
+  assert.equal(verify(plan, transaction(files, changes)), "");
+  assert.throws(() =>
+    transaction(files, [changes[0], { ...changes[1], before: "missing" }]),
+  );
+  assert.equal(files["helpers.py"], "def load(): return 1");
+  assert.throws(() => parseChanges("FILE app.py\nSEARCH\nx\nREPLACE\ny"));
+});
+test("Ollama stream must finish before any file can be accepted", async () => {
+  const piece = JSON.stringify({ message: { content: "début" } }) + "\n";
+  const stream = (last) => new Blob([piece, last]).stream();
+  assert.equal(await collectCompletion(stream('{"done":true}\n')), "début");
+  await assert.rejects(collectCompletion(stream("")), /Incomplete/);
+  await assert.rejects(
+    collectCompletion(stream('{"done":true,"done_reason":"length"}\n')),
+    /truncated/,
+  );
+});
+test("recover a diff addition only with an exact remaining anchor", () => {
+  const files = { "a.py": "def run():\n    return 3" };
+  const patch = {
+    path: "a.py",
+    before: "def run():\n+    check()\n    return 3",
+    after: "def run():\n    check()\n    return 3",
+  };
+  assert.equal(transaction(files, [patch])["a.py"], patch.after);
+  assert.throws(() => transaction(files, [{ ...patch, after: "different" }]));
+  assert.throws(() =>
+    transaction({ "a.py": files["a.py"] + "\n" + files["a.py"] }, [patch]),
+  );
+});
+test("duplicate calls require one unambiguous failing method and route", () => {
+  const files = {
+    "a.py":
+      'def do_POST(self):\n    if path == "/a":\n        ok()\n    elif path == "/b":\n        ok()',
+  };
+  const edits = [{ path: "a.py", before: "ok()", after: "created()" }];
+  assert.equal(
+    transaction(files, edits, "POST /a 200\nTraceback")["a.py"],
+    files["a.py"].replace("ok()", "created()"),
+  );
+  assert.throws(() => transaction(files, edits, "POST /a 200\npassed:3"));
+  assert.throws(() => transaction(files, edits, "GET /a 200"));
+});
+test("the HTTP checker flags a second status line sent by a nested helper", () => {
+  const files = {
+    "app.py": `from http.server import BaseHTTPRequestHandler,HTTPServer
+class Handler(BaseHTTPRequestHandler):
+ def do_GET(self):
+    self.send_response(200)
+    self.send_header("Content-Type","text/html")
+    self.end_headers()
+    self.wfile.write(b'<html>'+b'x'*128)
+ def do_POST(self):
+    self.send_response(200)
+    self.send_header("Set-Cookie","sid=123")
+    self.send_response(201)
+    self.end_headers()
+HTTPServer(('127.0.0.1',8080),Handler).serve_forever()`,
+  };
+  assert.match(
+    verify(
+      plan,
+      files,
+      `def fresh(ctx):
+    assert request('user','POST','/create',{})[0]==201
+    assert request('user','GET','/')[0]==200
+def restart(ctx):
+    assert request('user','GET','/')[0]==200`,
+    ),
+    /Malformed HTTP headers on POST/,
+  );
+});
+test("a failing route selects its actual handler instead of unrelated helpers", () => {
+  const blocks = units({
+    "app.py": `def unrelated():
+    return 0
+class Server:
+    def do_POST(self):
+        if self.path == "/create":
+            self.save()
+    def save(self):
+        return 2
+    def another(self):
+        return 3`,
+  });
+  assert.equal(
+    failedHandler(blocks, "GET /other 404\npassed:7\nPOST /create 400")
+      .signature,
+    "def save(self):",
+  );
+  assert.equal(failedHandler(blocks, "POST /create 400\npassed:8"), undefined);
+});
 test("plan paths and dependency order", () => {
   assert.equal(validate(plan), plan);
   for (const path of [
@@ -103,6 +208,65 @@ test("module contract catches a missing import before publication", () => {
   assert.match(verify(plan, files), /load_all/);
   files["app.py"] = "from helpers import load";
   assert.equal(verify(plan, files), "");
+});
+test("native form failures identify the route and encoding even after JSON passes", () => {
+  const files = {
+    "app.py": `from http.server import BaseHTTPRequestHandler,HTTPServer
+class Handler(BaseHTTPRequestHandler):
+ def do_GET(self):
+    self.send_response(200)
+    self.send_header("Content-Type","text/html")
+    self.end_headers()
+    self.wfile.write(b'<html><body><form method="post" action="/create"><input name="name"><button>Create</button></form></body></html>')
+ def do_POST(self):
+    if "json" not in self.headers["Content-Type"]: return
+    self.send_response(201)
+    self.end_headers()
+HTTPServer(('127.0.0.1',8080),Handler).serve_forever()`,
+  };
+  assert.match(
+    verify(
+      plan,
+      files,
+      `def fresh(ctx):
+    assert request('user','POST','/create',{'name':'ok'})[0]==201
+    for i in range(6):
+        assert request('user','GET','/')[0]==200
+def restart(ctx):
+    assert request('user','GET','/')[0]==200`,
+    ),
+    /Browser form POST \/create .*x-www-form-urlencoded/,
+  );
+});
+test("API checks see redirects while the browser follows them with cookies", () => {
+  const files = {
+    "app.py": `from http.server import BaseHTTPRequestHandler,HTTPServer
+class Handler(BaseHTTPRequestHandler):
+ def do_GET(self):
+    self.send_response(200)
+    self.send_header("Content-Type","text/html")
+    self.end_headers()
+    self.wfile.write(b'<html><body><form method="post" action="/create"><input name="name"><button>Create</button></form></body></html>'+self.headers.get("Cookie","").encode())
+ def do_POST(self):
+    self.send_response(302)
+    self.send_header("Set-Cookie","sid=123; Path=/")
+    self.send_header("Location","/")
+    self.end_headers()
+HTTPServer(('127.0.0.1',8080),Handler).serve_forever()`,
+  };
+  assert.equal(
+    verify(
+      plan,
+      files,
+      `def fresh(ctx):
+    assert request('user','POST','/create',{'name':'ok'})[0]==302
+    for i in range(6):
+        assert 'sid=123' in request('user','GET','/')[1]
+def restart(ctx):
+    assert 'sid=123' not in request('user','GET','/')[1]`,
+    ),
+    "",
+  );
 });
 test("a process restart resets process state while preserving storage", () => {
   const files = {

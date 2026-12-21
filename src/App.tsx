@@ -1,4 +1,5 @@
 import { checklistView } from "./checklistView";
+import { RunStatus, startRun } from "./autonomous";
 import { entryForm } from './entryForm';
 import { serverAcceptance, serverObjective, serverProjectFiles } from "./serverBootstrap";
 import { isBudgetLedger, isChecklist, reviewDescription, versionedBrief } from "./projectBootstrap";
@@ -176,6 +177,8 @@ export default function App() {
   const [cloneUrl, setCloneUrl] = useState("");
   const [chatInput, setChatInput] = useState("");
   const [chatSendBusy, setChatSendBusy] = useState(false);
+  const [autoMode,setAutoMode]=useState(false)
+  const [runningProject,setRunningProject]=useState<string|null>(null)
   const chatSendLock = useRef(false);
   const [chatDeliveryMode, setChatDeliveryMode] = useState<"immediate" | "steering" | "follow_up">("follow_up");
   const [chatIncognito, setChatIncognito] = useState(false);
@@ -1586,6 +1589,20 @@ Procédure:
       const acc = includeCriteriaOnSend
         ? api.parseStudioAcceptanceCriteriaInput(acceptanceCriteriaDraft)
         : undefined;
+      if(runningProject===selectedId)throw Error('Génération autonome en cours dans ce projet.')
+      if(autoMode || /^\/autonome\s/i.test(text)){
+        if(codeMode==='plan'||agent==='studio_planner'||agent==='studio_reviewer')throw Error('Choisissez le mode de modification et un agent de développement pour créer une application.')
+        if(executionOptions.model)throw Error('Sélectionnez Automatique pour utiliser le moteur autonome Ollama local.')
+        if(activeTask || chatIncognito)throw Error('Le mode autonome nécessite une conversation sans tâche active, hors navigation privée.')
+        const brief=text.replace(/^\/autonome\s+/i,'')
+        const job=await startRun(selectedId,{brief:brief+(includeCriteriaOnSend?'\n'+acceptanceCriteriaDraft:'')})
+        if(selectedIdRef.current===selectedId){
+          setChat(rows=>[...rows,{role:'user',text,studio_ticket_id:job.ticketId},{role:'assistant',text:'Génération autonome lancée. Suivi dans le Kanban.',studio_ticket_id:job.ticketId}])
+          setChatInput('')
+          setAutoMode(false)
+        }
+        return
+      }
       const parsed = parseStudioAction(text);
       if (queued && parsed.action) throw new Error("Lancez cette action dans une nouvelle tâche après l’arrêt de la tâche active.");
       if (parsed.action || (!queued && executionOptions.model)) {
@@ -4006,6 +4023,7 @@ Ne modifie aucun autre fichier pour cette tâche sauf lecture pour contexte.`;
             </div>
           ) : null}
           </div>
+          {selectedId&&<><label><input type="checkbox" checked={autoMode} onChange={e=>setAutoMode(e.target.checked)}/> Application autonome · projet vide</label><RunStatus project={selectedId} onChange={job=>setRunningProject(job?.status==='running'?selectedId:null)}/></>}
           <div className="input-group input-group--textarea chat-form">
             <Textarea
               className="input-group-field input-group-field--textarea"
