@@ -7,6 +7,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+if (process.argv[2] === "--autonomous") {
+  const { main } = await import("./autonomous.mjs");
+  try { await main(process.argv.slice(3)); }
+  catch (error) { console.error(error.message); process.exitCode = 1; }
+  process.exit(process.exitCode ?? 0);
+}
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dist = path.resolve(__dirname, "..", "dist");
 const HOST = process.env.HOST ?? process.env.AKASHA_STUDIO_HOST ?? "127.0.0.1";
