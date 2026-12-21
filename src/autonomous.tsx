@@ -70,15 +70,17 @@ export function RunStatus({
       } catch {
         /* The standard daemon does not expose this optional route. */
       }
-      if (!stopped && sequence === current && running)
-        timer = window.setTimeout(poll, 2500);
+      if (!stopped && sequence === current)
+        timer = window.setTimeout(poll, running ? 2500 : 10000);
     };
     window.addEventListener("studio-run", poll);
+    window.addEventListener("focus", poll);
     void poll();
     return () => {
       stopped = true;
       clearTimeout(timer);
       window.removeEventListener("studio-run", poll);
+      window.removeEventListener("focus", poll);
     };
   }, [project]);
   if (!job) return null;

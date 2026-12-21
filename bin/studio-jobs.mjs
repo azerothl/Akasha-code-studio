@@ -126,8 +126,43 @@ export async function autonomous(
         "CODE_STUDIO_PLAN.md",
         "DESIGN.md",
       ]);
-      if (fs.readdirSync(project.path).some((name) => !allowed.has(name)))
-        throw Error("Le mode autonome nécessite un projet vide");
+      const replay =
+        uuid.test(ticketId) &&
+        prior?.ticketId === ticketId &&
+        ["blocked", "interrupted"].includes(prior.status);
+      const checkpoint = replay && path.join(dir, ticketId + ".json");
+      const state =
+        checkpoint && fs.existsSync(checkpoint)
+          ? JSON.parse(fs.readFileSync(checkpoint, "utf8"))
+          : null;
+      const expected =
+        state?.project?.id === projectId && state.project.path === project.path
+          ? state.accepted
+          : {};
+      function checkDirectory(prefix = "") {
+        for (const name of fs.readdirSync(path.join(project.path, prefix))) {
+          if (!prefix && allowed.has(name)) continue;
+          const rel = prefix + name;
+          const filename = path.join(project.path, rel);
+          const info = fs.lstatSync(filename);
+          if (
+            info.isDirectory() &&
+            Object.keys(expected).some((key) => key.startsWith(rel + "/"))
+          ) {
+            checkDirectory(rel + "/");
+          } else if (
+            !info.isFile() ||
+            !Object.hasOwn(expected, rel) ||
+            info.size !== Buffer.byteLength(expected[rel]) ||
+            fs.readFileSync(filename, "utf8") !== expected[rel]
+          ) {
+            throw Error(
+              "Le mode autonome nécessite un projet vide ou des fichiers identiques au point de reprise",
+            );
+          }
+        }
+      }
+      checkDirectory();
       if (
         (await api(tickets)).items.some(
           (t) => t.status === "in_progress" && t.id !== ticketId,
@@ -141,9 +176,6 @@ export async function autonomous(
           ["studio_planner", "studio_reviewer"].includes(ticket.assigned_agent)
         )
           throw Error("Ce ticket est réservé à la planification ou à la revue");
-        const replay =
-          prior?.ticketId === ticketId &&
-          ["blocked", "interrupted"].includes(prior.status);
         if (
           ticket.related_task_id ||
           !(

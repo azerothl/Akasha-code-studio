@@ -41,7 +41,16 @@ test("chat to blocked ticket, Kanban retry to review, origin and concurrency gua
   });
   const spawn = () => {
     worker = new EventEmitter();
-    worker.send = () => {};
+    worker.send = ({ file, text }) => {
+      fs.writeFileSync(
+        file,
+        JSON.stringify({
+          project,
+          brief: text,
+          accepted: { "src/app.py": "original" },
+        }),
+      );
+    };
     return worker;
   };
   const origin = await serve((req, res) =>
@@ -68,6 +77,12 @@ test("chat to blocked ticket, Kanban retry to review, origin and concurrency gua
   assert.equal(ticket.status, "in_progress");
   assert.equal((await request(chat)).status, 409);
   await finish(false, "blocked");
+  fs.mkdirSync(path.join(project.path, "src"));
+  const published = path.join(project.path, "src/app.py");
+  fs.writeFileSync(published, "modified");
+  assert.equal((await request({ ticketId: ticket.id })).status, 400);
+  assert.equal(fs.readFileSync(published, "utf8"), "modified");
+  fs.writeFileSync(published, "original");
   assert.equal((await request({ ticketId: ticket.id })).status, 202);
   await finish(true, "review");
   assert.equal(created, 1);
