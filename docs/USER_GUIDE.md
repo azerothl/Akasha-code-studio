@@ -4,6 +4,17 @@ This guide is for end users of Akasha Code Studio. It explains what Code Studio 
 
 ## Task model and chat actions
 
+### Local autonomous application creation
+
+Start the packaged Node launcher with a local Akasha daemon, Docker with the `node:22-bookworm` image and Ollama on port 11434. The default local model is `gpt-oss:20b`. Set `STUDIO_LOCAL_MODEL` before launching Studio to change it. Use a fresh project, automatic model selection and edit mode.
+
+* If GPU memory is shared with another service, set `STUDIO_GPU_LAYERS` before starting Studio to request partial offload from Ollama. Leave it unset for automatic placement.
+* In chat, select **Application autonome · projet vide** or prefix the brief with `/autonome `. This creates a Kanban ticket.
+* In **Tâches**, open **Détail** on an available ticket and choose **Lancer en autonomie**. The engine includes the ticket description and acceptance criteria. Finish prerequisite tickets first.
+* Keep the Node launcher running. The browser may be closed. Reopen the same ticket to retry an interrupted or blocked run with the saved plan and checks. Changing the brief requires a new ticket.
+
+The local engine chooses the layout within the offline runtime constraints (Python or Node, standard libraries and SQLite). It tests the project in an isolated container, then writes passing files to the project and requests review. A failed check blocks delivery. Inspect the UI and business rules before marking the ticket done. Checkpoints under `~/.akasha-studio-runs` contain the brief, code and diagnostic output. Avoid real secrets and personal data.
+
 The composer has a **Modèle** selector separate from the agent role. **Automatique** keeps daemon routing. An explicit choice is limited to configured models and is stored with the new task; it never rewrites an active task or the global provider configuration. The context summary distinguishes the requested route from the model reported on the last turn. If the daemon is too old, update it or use ordinary chat with automatic routing.
 
 Type `/` to choose a workflow. Use Arrow Down to enter the list, arrows to select, Enter to choose and Escape to dismiss:

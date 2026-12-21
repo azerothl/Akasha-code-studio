@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
+import { RunStatus, startRun } from "./autonomous";
 import { AsyncState } from "./asyncState";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
@@ -150,6 +151,7 @@ export function KanbanBoard({
   const [createBusy, setCreateBusy] = useState(false);
   const [playBusyId, setPlayBusyId] = useState<string | null>(null);
   const [playAllBusy, setPlayAllBusy] = useState(false);
+  const [autonomy,setAutonomy]=useState<{status:string;ticketId:string}|null>(null)
   const [playAllStatus, setPlayAllStatus] = useState<string | null>(null);
   const [linkedTaskSnapshot, setLinkedTaskSnapshot] = useState<api.TaskStatusResponse | null>(null);
   const [linkedTaskLoading, setLinkedTaskLoading] = useState(false);
@@ -527,6 +529,7 @@ export function KanbanBoard({
   }
 
   function playBlockedReason(ticket: api.StudioTicket): string | null {
+    if(autonomy?.status==='running')return 'Génération autonome en cours'
     if (ticket.status === "in_progress") return "Ticket en cours — Play désactivé";
     if (!ticketPrerequisiteSatisfied(ticket, tickets)) {
       return "Le ticket prérequis doit être terminé (done) avant de lancer celui-ci.";
@@ -680,7 +683,8 @@ export function KanbanBoard({
           >
             Nouveau ticket
           </Button>
-          <Button onClick={() => void launchAllTickets()} disabled={playAllBusy}>
+          {projectId&&<RunStatus project={projectId} onChange={setAutonomy}/>}
+          <Button onClick={() => void launchAllTickets()} disabled={playAllBusy||autonomy?.status==='running'}>
             {playAllBusy ? "Tout lancer…" : "Tout lancer"}
           </Button>
         </div>
@@ -929,6 +933,12 @@ export function KanbanBoard({
             </div>
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {projectId && !selected.related_task_id && (selected.status==='todo'||(autonomy?.ticketId===selected.id&&['blocked','interrupted'].includes(autonomy.status)))&&<Button disabled={!!playBusyId||autonomy?.status==='running'||!ticketPrerequisiteSatisfied(selected,tickets)} onClick={async()=>{
+              setPlayBusyId(selected.id)
+              try{await startRun(projectId,{ticketId:selected.id});await load();await openTicket(await api.getStudioTicket(projectId,selected.id).then(r=>r.ticket))}
+              catch(e){setError(String(e))}
+              finally{setPlayBusyId(null)}
+            }}>Lancer en autonomie</Button>}
             <Button
               onClick={() => void launchTicket(selected)}
               disabled={playBusyId === selected.id || playBlockedReason(selected) != null}
