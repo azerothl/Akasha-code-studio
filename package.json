@@ -1,6 +1,6 @@
 {
   "name": "akasha-code-studio",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "private": false,
   "description": "Akasha Code Studio — operator cockpit for project-scoped agents",
   "license": "MIT",
